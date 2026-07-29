@@ -305,7 +305,7 @@ ScrollView {
                     Label {
                         text: view.m1Release ? ("→ latest " + view.m1Release.version) : "→ checking…"
                         font.pixelSize: 13
-                        color: view.m1Release ? "#4CAF50" : Material.hintTextColor
+                        color: view.m1Release ? "#3FB86F" : Material.hintTextColor
                     }
                     Label { text: "ESP32:"; color: Material.hintTextColor; font.pixelSize: 13 }
                     Label { text: m1device.esp32Version.length > 0 ? m1device.esp32Version : "unknown"; font.pixelSize: 13; font.bold: true; color: Material.accent }
@@ -314,7 +314,7 @@ ScrollView {
                               : view.espRelease ? ("→ latest " + view.espRelease.version)
                               : "→ checking…"
                         font.pixelSize: 13
-                        color: view.espTracked && view.espRelease ? "#4CAF50" : Material.hintTextColor
+                        color: view.espTracked && view.espRelease ? "#3FB86F" : Material.hintTextColor
                     }
                 }
 
@@ -477,7 +477,7 @@ ScrollView {
                     visible: qmUpd.status.length > 0
                     text: qmUpd.status
                     font.pixelSize: 12
-                    color: (qmUpd.installerUrl.length > 0 || qmUpd.downloadedPath.length > 0) ? "#4CAF50"
+                    color: (qmUpd.installerUrl.length > 0 || qmUpd.downloadedPath.length > 0) ? "#3FB86F"
                            : (qmUpd.status.indexOf("Error") === 0 ? "#F44336" : Material.hintTextColor)
                     wrapMode: Text.WordWrap; Layout.fillWidth: true
                 }

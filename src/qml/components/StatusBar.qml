@@ -5,15 +5,23 @@ import QtQuick.Layouts
 
 ToolBar {
     id: bar
-    Material.elevation: 0   // flat/integrated (modern) — the primary color still separates it
+    Material.elevation: 0   // flat/integrated (modern) — the gradient background separates it
 
-    // Hairline bottom divider so the flat bar reads cleanly against content
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 1
-        color: Qt.rgba(0, 0, 0, 0.25)
+    // Modern "pro" banner: a black -> gray vertical gradient with a red accent
+    // line along the bottom, instead of a flat bar. Light themes stay flat.
+    background: Rectangle {
+        id: sbBg
+        readonly property bool darkish: uiSettings.theme === "dark" || uiSettings.theme === "hacker"
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: sbBg.darkish ? "#23272F" : Material.background }
+            GradientStop { position: 1.0; color: sbBg.darkish ? "#0F1115" : Material.background }
+        }
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: 2
+            color: Material.accent
+            opacity: sbBg.darkish ? 0.85 : 0.25
+        }
     }
 
     // Driven by main.qml's periodic qMonstatek update check
@@ -40,7 +48,7 @@ ToolBar {
         Rectangle {
             width: 10; height: 10
             radius: 5
-            color: m1device.connected ? "#4CAF50" : "#F44336"
+            color: m1device.connected ? "#3FB86F" : "#F44336"
         }
 
         Label {
@@ -118,7 +126,7 @@ ToolBar {
 
                 Rectangle {
                     width: 9; height: 9; radius: 4.5
-                    color: "#4CAF50"
+                    color: "#3FB86F"
                     SequentialAnimation on opacity {
                         running: bar.updateAvailable
                         loops: Animation.Infinite
@@ -130,7 +138,7 @@ ToolBar {
                     text: "Update available!" + (bar.updateVersion.length > 0 ? "  " + bar.updateVersion : "")
                     font.pixelSize: 12
                     font.bold: true
-                    color: "#4CAF50"
+                    color: "#3FB86F"
                 }
             }
 

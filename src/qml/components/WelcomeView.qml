@@ -77,7 +77,7 @@ Item {
                 implicitHeight: 26
                 radius: 13
                 color: "#2243A047"
-                border.color: "#4CAF50"; border.width: 1
+                border.color: "#3FB86F"; border.width: 1
 
                 RowLayout {
                     id: badgeRow
@@ -95,7 +95,7 @@ Item {
                     Label {
                         text: "Major update  ·  v" + Qt.application.version
                         font.pixelSize: 12; font.bold: true
-                        color: "#4CAF50"
+                        color: "#3FB86F"
                     }
                 }
             }

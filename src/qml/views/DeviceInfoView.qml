@@ -72,7 +72,7 @@ ScrollView {
                 onPaint: {
                     var ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
-                    var col = active ? "#4CAF50" : "#F44336"
+                    var col = active ? "#3FB86F" : "#F44336"
                     ctx.strokeStyle = col; ctx.fillStyle = col
                     ctx.lineWidth = 3; ctx.lineCap = "round"
                     var cx = width / 2, cy = height * 0.80
@@ -112,7 +112,7 @@ ScrollView {
                          ? "ESP32 detected — incompatible firmware"
                          : "ESP32 coprocessor offline")
                 font.pixelSize: 12
-                color: view.espBrainRunning ? "#4CAF50"
+                color: view.espBrainRunning ? "#3FB86F"
                        : (m1device.esp32Ready ? "#FF9800" : "#F44336")
                 Layout.alignment: Qt.AlignHCenter
             }
@@ -140,7 +140,7 @@ ScrollView {
                          && m1device.connectionType === "USB"
                 text: "📱  Also connected to the mobile app over WiFi"
                 font.pixelSize: 11
-                color: "#4CAF50"
+                color: "#3FB86F"
                 horizontalAlignment: Text.AlignHCenter
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 2

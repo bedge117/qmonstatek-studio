@@ -39,7 +39,7 @@ Item {
 
     function bankCrcColor(bank) {
         if (!bank || isBankEmpty(bank)) return Material.hintTextColor
-        return bank.crcValid ? "#4CAF50" : "#F44336"
+        return bank.crcValid ? "#3FB86F" : "#F44336"
     }
 
     function bankSizeText(bank) {
@@ -56,7 +56,7 @@ Item {
         }
         function onBankSwapStarted() {
             view.swapStatus = "Success! Bank swap accepted — device is rebooting..."
-            view.swapStatusColor = "#4CAF50"
+            view.swapStatusColor = "#3FB86F"
         }
         function onBankSwapError(message) {
             view.swapStatus = "Bank swap failed: " + message
@@ -65,7 +65,7 @@ Item {
         function onBankEraseComplete() {
             view.eraseInProgress = false
             view.swapStatus = "Inactive bank wiped successfully."
-            view.swapStatusColor = "#4CAF50"
+            view.swapStatusColor = "#3FB86F"
             m1device.requestFwInfo()
         }
         function onBankEraseError(message) {
@@ -129,7 +129,7 @@ Item {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: m1device.activeBank === 1 ? "#1B5E20" : "transparent"
+                    color: m1device.activeBank === 1 ? "#5A1A1F" : "transparent"
                     opacity: 0.15
                     radius: 4
                 }
@@ -147,7 +147,7 @@ Item {
                         }
                         Label {
                             text: m1device.activeBank === 1 ? " ● ACTIVE" : ""
-                            color: "#4CAF50"
+                            color: "#3FB86F"
                             font.bold: true
                         }
                     }
@@ -223,7 +223,7 @@ Item {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: m1device.activeBank === 2 ? "#1B5E20" : "transparent"
+                    color: m1device.activeBank === 2 ? "#5A1A1F" : "transparent"
                     opacity: 0.15
                     radius: 4
                 }
@@ -241,7 +241,7 @@ Item {
                         }
                         Label {
                             text: m1device.activeBank === 2 ? " ● ACTIVE" : ""
-                            color: "#4CAF50"
+                            color: "#3FB86F"
                             font.bold: true
                         }
                     }

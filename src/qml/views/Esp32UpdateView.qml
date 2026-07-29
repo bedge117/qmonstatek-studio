@@ -120,7 +120,7 @@ Item {
             view.updating = false
             view.espPhase = ""
             espStatusLabel.text = "Success — ESP32 firmware flashed."
-            espStatusLabel.color = "#4CAF50"
+            espStatusLabel.color = "#3FB86F"
             espStatusLabel.visible = true
             espDoneDialog.open()
         }
@@ -149,7 +149,7 @@ Item {
                 ghStatusLabel.color = "#E0A030"
             } else {
                 ghStatusLabel.text = message
-                ghStatusLabel.color = "#4CAF50"
+                ghStatusLabel.color = "#3FB86F"
             }
             ghStatusLabel.visible = true
         }
@@ -314,7 +314,7 @@ Item {
                 Label {
                     text: "When in doubt, use the factory image. It's the complete, self-sufficient one — " +
                           "it can't leave the ESP32 in a half-updated state, so it always works."
-                    wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14; font.bold: true; color: "#4CAF50"
+                    wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14; font.bold: true; color: "#3FB86F"
                 }
                 Label {
                     text: "qMonstatek picks the offset automatically from the file name (files with " +
@@ -379,7 +379,7 @@ Item {
                 Label {
                     text: "In short: match the ESP32 firmware to your M1 firmware. For C3, download the " +
                           "latest SPI brain and flash it as a factory image. Download repos are set in Settings."
-                    wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14; font.bold: true; color: "#4CAF50"
+                    wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14; font.bold: true; color: "#3FB86F"
                 }
             }
         }
@@ -412,7 +412,7 @@ Item {
             }
             Label {
                 text: "Reboot the M1, then flash again — this is almost always the fix."
-                font.pixelSize: 15; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 15; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 480
             }
             Label {
@@ -502,7 +502,7 @@ Item {
 
             Label {
                 text: "ESP32 firmware flashed successfully."
-                font.pixelSize: 16; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 16; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 460
             }
             Label {
@@ -687,7 +687,7 @@ Item {
 
                         Rectangle {
                             width: 12; height: 12; radius: 6
-                            color: view.espBrainRunning ? "#4CAF50"
+                            color: view.espBrainRunning ? "#3FB86F"
                                    : (m1device.esp32Ready ? "#FF9800" : "#F44336")
                         }
                         Label {
@@ -697,7 +697,7 @@ Item {
                                   : (m1device.esp32Ready ? "Incompatible firmware" : "Not initialized")
                             font.pixelSize: 14
                             font.bold: true
-                            color: view.espBrainRunning ? "#4CAF50"
+                            color: view.espBrainRunning ? "#3FB86F"
                                    : (m1device.esp32Ready ? "#FF9800" : "#F44336")
                         }
                         Label { text: "Version:"; font.pixelSize: 13; color: Material.hintTextColor }
@@ -1000,7 +1000,7 @@ Item {
                         Label {
                             visible: view.md5Status === "verified"
                             text: "MD5 verified"
-                            font.pixelSize: 13; font.bold: true; color: "#4CAF50"
+                            font.pixelSize: 13; font.bold: true; color: "#3FB86F"
                         }
                         Label {
                             visible: view.md5Status === "mismatch"
@@ -1237,7 +1237,7 @@ Item {
             Label {
                 visible: view.md5Status === "verified"
                 text: "MD5: verified"
-                color: "#4CAF50"; font.pixelSize: 13
+                color: "#3FB86F"; font.pixelSize: 13
             }
             Label {
                 text: "This connects to the ESP32 ROM bootloader, erases the target region, and writes " +

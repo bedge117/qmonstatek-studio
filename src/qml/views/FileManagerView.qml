@@ -295,13 +295,13 @@ Item {
                 text: "Paste (" + view.clipboardNames.length + ")"
                 visible: view.clipboardNames.length > 0
                 enabled: m1device.connected && m1device.sdMounted
-                Material.foreground: "#4CAF50"
+                Material.foreground: "#3FB86F"
                 onClicked: startPaste()
             }
             Button {
                 text: m1device.sdMounted ? "Unmount SD" : "Mount SD"
                 enabled: m1device.connected
-                Material.foreground: m1device.sdMounted ? Material.foreground : "#4CAF50"
+                Material.foreground: m1device.sdMounted ? Material.foreground : "#3FB86F"
                 onClicked: {
                     if (m1device.sdMounted)
                         m1device.unmountSdCard()

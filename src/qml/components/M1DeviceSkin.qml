@@ -36,7 +36,7 @@ Item {
         "black":  { top: "#3B3C42",   bot: "#141518",   brd: "#000000", ring: "#7A7B82", ringOp: 0.35 },
         "clear":  { top: "#96E9EDF5", bot: "#5AC0C6D4", brd: "#C0FFFFFF", ring: "#FFFFFF", ringOp: 0.40 },
         "orange": { top: "#FFB74D",   bot: "#EF6C00",   brd: "#B85200", ring: "#FFE0B2", ringOp: 0.45 },
-        "green":  { top: "#7FC983",   bot: "#2E7D32",   brd: "#1B5E20", ring: "#C8E6C9", ringOp: 0.45 }
+        "green":  { top: "#7FC983",   bot: "#2E7D32",   brd: "#5A1A1F", ring: "#C8E6C9", ringOp: 0.45 }
     })
     readonly property var _c: _cases[caseTheme] !== undefined ? _cases[caseTheme] : _cases["white"]
 
@@ -259,7 +259,7 @@ Item {
     Rectangle {
         x: 630; y: 118; width: 80; height: 44; radius: 22
         color: okMa.pressed ? "#43A047" : "#3C3D45"
-        border.color: "#4CAF50"; border.width: 1
+        border.color: "#3FB86F"; border.width: 1
         scale: okMa.pressed ? 0.94 : 1.0
         Behavior on scale { NumberAnimation { duration: 60 } }
         Label { anchors.centerIn: parent; text: "OK"; color: "#CFEFD2"; font.pixelSize: 14; font.bold: true }

@@ -124,7 +124,7 @@ Item {
             view.ownFlash = false
             view.flashing = false
             view.flashStatus = "Success — firmware written and CRC-verified. Use Dual Boot to switch to it."
-            flashStatusLabel.color = "#4CAF50"
+            flashStatusLabel.color = "#3FB86F"
             view.fwInfo = null          // show "verifying…" until fresh bank info arrives
             m1device.requestFwInfo()    // independently re-read the new bank's CRC
             updateDoneDialog.open()
@@ -155,7 +155,7 @@ Item {
                 ghStatusLabel.color = "#E0A030"
             } else {
                 ghStatusLabel.text = message
-                ghStatusLabel.color = "#4CAF50"
+                ghStatusLabel.color = "#3FB86F"
             }
             ghStatusLabel.visible = true
         }
@@ -261,7 +261,7 @@ Item {
             }
             Label {
                 text: "Reboot the M1, then flash again — this is almost always the fix."
-                font.pixelSize: 15; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 15; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 480
             }
             Label {
@@ -350,7 +350,7 @@ Item {
 
             Label {
                 text: "Firmware written to the inactive bank and CRC-verified."
-                font.pixelSize: 16; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 16; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 460
             }
 
@@ -383,7 +383,7 @@ Item {
                         Label {
                             visible: view.fwInfo !== null
                             text: (view.curBank() && view.curBank().crcValid) ? "CRC: Valid" : "CRC: Invalid"
-                            color: (view.curBank() && view.curBank().crcValid) ? "#4CAF50" : "#F44336"
+                            color: (view.curBank() && view.curBank().crcValid) ? "#3FB86F" : "#F44336"
                             font.pixelSize: 11
                         }
                         Label {
@@ -407,12 +407,12 @@ Item {
                         Layout.alignment: Qt.AlignTop
                         spacing: 3
                         Label { text: "New firmware in"; font.pixelSize: 11; color: Material.hintTextColor }
-                        Label { text: "Bank " + (m1device.activeBank === 1 ? 2 : 1); font.pixelSize: 15; font.bold: true; color: "#4CAF50" }
-                        Label { text: view.bankVerText(view.newBank()); font.pixelSize: 12; font.bold: true; color: "#4CAF50" }
+                        Label { text: "Bank " + (m1device.activeBank === 1 ? 2 : 1); font.pixelSize: 15; font.bold: true; color: "#3FB86F" }
+                        Label { text: view.bankVerText(view.newBank()); font.pixelSize: 12; font.bold: true; color: "#3FB86F" }
                         Label {
                             visible: view.fwInfo !== null
                             text: (view.newBank() && view.newBank().crcValid) ? "CRC: Valid" : "CRC: Invalid"
-                            color: (view.newBank() && view.newBank().crcValid) ? "#4CAF50" : "#F44336"
+                            color: (view.newBank() && view.newBank().crcValid) ? "#3FB86F" : "#F44336"
                             font.pixelSize: 11
                         }
                         Label {
@@ -438,7 +438,7 @@ Item {
                 Label {
                     text: view.fwInfo === null ? "⟳" : (view.newBankValid() ? "✓" : "✕")
                     color: view.fwInfo === null ? Material.hintTextColor
-                           : (view.newBankValid() ? "#4CAF50" : "#F44336")
+                           : (view.newBankValid() ? "#3FB86F" : "#F44336")
                     font.pixelSize: 16; font.bold: true
                 }
                 Label {
@@ -448,7 +448,7 @@ Item {
                              ? "New bank verified — CRC valid, safe to swap."
                              : "New bank did NOT verify (CRC invalid or unreadable). Do NOT swap — re-flash instead.")
                     color: view.fwInfo === null ? Material.hintTextColor
-                           : (view.newBankValid() ? "#4CAF50" : "#F44336")
+                           : (view.newBankValid() ? "#3FB86F" : "#F44336")
                     font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
                 }
             }
@@ -511,7 +511,7 @@ Item {
                     Label {
                         visible: view.releaseInfo && view.releaseInfo.isNewer
                         text: "NEWER THAN INSTALLED"
-                        font.pixelSize: 13; font.bold: true; color: "#4CAF50"
+                        font.pixelSize: 13; font.bold: true; color: "#3FB86F"
                     }
                 }
                 Label {
@@ -618,7 +618,7 @@ Item {
                 text: "M1 Firmware Update"
                 font.pixelSize: 26
                 font.bold: true
-                color: "#4CAF50"   // green — the normal, healthy update path
+                color: "#3FB86F"   // green — the normal, healthy update path
                 Layout.topMargin: 8
                 Layout.leftMargin: 24
             }
@@ -807,7 +807,7 @@ Item {
                         Label {
                             visible: view.releaseInfo && view.releaseInfo.isNewer
                             text: "NEW"
-                            font.pixelSize: 13; font.bold: true; color: "#4CAF50"
+                            font.pixelSize: 13; font.bold: true; color: "#3FB86F"
                         }
                         Label {
                             text: "<a href='notes'>Release Notes</a>"

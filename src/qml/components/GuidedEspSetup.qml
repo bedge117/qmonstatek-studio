@@ -162,7 +162,7 @@ Dialog {
             spacing: 6
             Label {
                 text: "✓  ESP firmware installed — setup complete!"
-                font.pixelSize: 15; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 15; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
             Label {

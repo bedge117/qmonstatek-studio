@@ -59,7 +59,7 @@ Item {
     Connections {
         target: swdRecovery
         function onOperationComplete(message) {
-            statusLabel.color = "#4CAF50"
+            statusLabel.color = "#3FB86F"
             if (view.lastOpWasFlash) {
                 view.lastOpWasFlash = false
                 swdDoneDialog.open()
@@ -465,7 +465,7 @@ Item {
 
             Label {
                 text: "Firmware flashed over SWD."
-                font.pixelSize: 16; font.bold: true; color: "#4CAF50"
+                font.pixelSize: 16; font.bold: true; color: "#3FB86F"
                 wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 460
             }
             Label {
@@ -593,7 +593,7 @@ Item {
 
                         Rectangle {
                             width: 12; height: 12; radius: 6
-                            color: swdRecovery.isOpenOcdAvailable() ? "#4CAF50" : "#F44336"
+                            color: swdRecovery.isOpenOcdAvailable() ? "#3FB86F" : "#F44336"
                         }
                         Label {
                             property bool isStLink: swdRecovery.probeType === 1
@@ -681,7 +681,7 @@ Item {
                         Button {
                             text: "Use bundled Restore Host firmware"
                             enabled: !swdRecovery.running
-                            Material.foreground: "#4CAF50"
+                            Material.foreground: "#3FB86F"
                             onClicked: {
                                 var p = selfUpdater.bundledFirmwarePath()
                                 if (p.length > 0) {

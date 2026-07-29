@@ -207,7 +207,7 @@ ApplicationWindow {
         case "indigo":  return "#7C6CF0"   // modern indigo-violet
         case "amber":   return "#F0A83A"   // warm amber
         case "cyan":    return "#2CB8C6"   // teal-cyan
-        case "green":   return "#2FBF71"   // refined green
+        case "green":   return "#3FB86F"   // refined green
         default:        return "#E01E2D"   // crimson — matches the qMonstatek Studio logo (default "red")
         }
     }
@@ -223,13 +223,35 @@ ApplicationWindow {
         switch (uiSettings.theme) {
         case "chrome": return "#C6CBD3"    // silvery — like Light, pulled back from white
         case "hacker": return "#060A06"    // near-black
-        default:       return undefined    // dark / light → Material default
+        case "dark":   return "#101216"    // near-black base (modern GPU-app dark)
+        default:       return undefined    // light → Material default
         }
     }
     Material.foreground: {
         switch (uiSettings.theme) {
         case "hacker": return "#43E27A"    // green text
         default:       return undefined    // dark / light / chrome → Material default
+        }
+    }
+
+    // Window backdrop: a subtle vertical gradient (not flat) with a thin accent
+    // line along the very top — the modern, GPU-app "not boring" look.
+    background: Rectangle {
+        id: winBg
+        readonly property bool darkish: uiSettings.theme === "dark" || uiSettings.theme === "hacker"
+        readonly property color topCol: darkish ? "#191C22"
+                                       : (uiSettings.theme === "chrome" ? "#CDD2DA" : "#FAFBFC")
+        readonly property color botCol: darkish ? "#0B0C0F"
+                                       : (uiSettings.theme === "chrome" ? "#B9BEC7" : "#ECEEF1")
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: winBg.topCol }
+            GradientStop { position: 1.0; color: winBg.botCol }
+        }
+        Rectangle {
+            anchors { top: parent.top; left: parent.left; right: parent.right }
+            height: 2
+            color: Material.accent
+            opacity: winBg.darkish ? 0.9 : 0.0
         }
     }
 

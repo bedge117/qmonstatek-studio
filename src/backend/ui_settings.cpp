@@ -36,7 +36,7 @@ void UiSettings::setTheme(const QString &t)
 QString UiSettings::caseColor() const
 {
     QSettings s;
-    return s.value(QStringLiteral("appearance/caseColor"), QStringLiteral("white")).toString();
+    return s.value(QStringLiteral("appearance/caseColor"), QStringLiteral("black")).toString();
 }
 
 void UiSettings::setCaseColor(const QString &c)

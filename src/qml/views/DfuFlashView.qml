@@ -97,7 +97,7 @@ Item {
                 view.guidedFlash = false
             }
             flashStatusLabel.text = "Flash complete! Hold Right + Back to reboot into the new firmware."
-            flashStatusLabel.color = "#4CAF50"
+            flashStatusLabel.color = "#3FB86F"
             rebootDialog.open()
         }
         function onFlashError(message) {
@@ -107,7 +107,7 @@ Item {
         }
         function onSwapBankComplete(message) {
             flashStatusLabel.text = message + " Hold Right + Back to reboot."
-            flashStatusLabel.color = "#4CAF50"
+            flashStatusLabel.color = "#3FB86F"
         }
         function onSwapBankError(message) {
             flashStatusLabel.text = message
@@ -554,7 +554,7 @@ Item {
                 text: "Firmware flashed successfully."
                 font.pixelSize: 16
                 font.bold: true
-                color: "#4CAF50"
+                color: "#3FB86F"
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 Layout.preferredWidth: 500
@@ -769,7 +769,7 @@ Item {
 
                         Rectangle {
                             width: 14; height: 14; radius: 7
-                            color: dfuFlasher.dfuDeviceFound ? "#4CAF50" : "#F44336"
+                            color: dfuFlasher.dfuDeviceFound ? "#3FB86F" : "#F44336"
                         }
 
                         Label {
@@ -925,7 +925,7 @@ Item {
                         Button {
                             text: "Use bundled Restore Host firmware"
                             enabled: !dfuFlasher.flashing
-                            Material.foreground: "#4CAF50"
+                            Material.foreground: "#3FB86F"
                             onClicked: {
                                 var p = selfUpdater.bundledFirmwarePath()
                                 if (p.length > 0) {
@@ -1073,7 +1073,7 @@ Item {
                         // latest M1 core, then guide the user to install the ESP.
                         Button {
                             text: (view.guidedFlash || view.guidedAwaitRelease) ? "Setting up…" : "Guided Install"
-                            Material.background: "#4CAF50"
+                            Material.background: "#3FB86F"
                             Material.foreground: "white"
                             enabled: dfuFlasher.dfuDeviceFound && !dfuFlasher.flashing && !view.downloading
                             onClicked: view.doGuidedInstall()

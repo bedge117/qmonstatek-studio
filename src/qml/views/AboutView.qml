@@ -194,10 +194,10 @@ Item {
                 text: updateSection.updateStatus
                 font.pixelSize: 12
                 color: {
-                    if (updateSection.installerUrl.length > 0) return "#4CAF50"
+                    if (updateSection.installerUrl.length > 0) return "#3FB86F"
                     if (updateSection.updateStatus.indexOf("Error") === 0) return "#F44336"
                     if (updateSection.updateStatus.indexOf("Could not") === 0) return "#FF9800"
-                    return "#4CAF50"
+                    return "#3FB86F"
                 }
                 Layout.alignment: Qt.AlignHCenter
                 wrapMode: Text.WordWrap

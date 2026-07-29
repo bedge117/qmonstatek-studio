@@ -256,8 +256,8 @@ ScrollView {
 
                 RowLayout {
                     spacing: 8
-                    Label { text: "✓"; color: "#4CAF50"; font.pixelSize: 18; font.bold: true }
-                    Label { text: "Restore Host ready"; font.bold: true; font.pixelSize: 16; color: "#4CAF50" }
+                    Label { text: "✓"; color: "#3FB86F"; font.pixelSize: 18; font.bold: true }
+                    Label { text: "Restore Host ready"; font.bold: true; font.pixelSize: 16; color: "#3FB86F" }
                 }
 
                 Label { text: "Step 2 — Choose the stock version"; font.bold: true; font.pixelSize: 15 }

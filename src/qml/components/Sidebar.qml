@@ -267,7 +267,7 @@ Rectangle {
 
                 Rectangle {
                     width: 10; height: 10; radius: 5
-                    color: m1device.connected ? "#4CAF50" : "#EF5350"
+                    color: m1device.connected ? "#3FB86F" : "#EF5350"
                     SequentialAnimation on opacity {
                         running: !m1device.connected
                         loops: Animation.Infinite
@@ -279,7 +279,7 @@ Rectangle {
                     text: m1device.connected ? m1device.portName : "Connect a device"
                     font.pixelSize: 11
                     color: sidebar.dark ? "white"
-                           : (m1device.connected ? "#1B5E20" : "#B71C1C")
+                           : (m1device.connected ? "#5A1A1F" : "#B71C1C")
                     elide: Text.ElideRight
                     Layout.fillWidth: true
                 }

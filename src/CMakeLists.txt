@@ -46,6 +46,7 @@ qt_add_resources(qmonstatek "app_resources"
     BASE resources
     FILES
         resources/icons/app_icon.png
+        resources/icons/logo.png
         resources/icons/qmonstatek.ico
         resources/images/enter_dfu.png
         resources/images/reboot_device.png
