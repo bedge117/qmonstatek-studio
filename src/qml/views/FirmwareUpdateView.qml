@@ -85,7 +85,6 @@ Item {
         if (!b) return "…"
         if (isBankEmpty(b)) return "Empty"
         var v = "v" + b.major + "." + b.minor + "." + b.build + "." + b.rc
-        if (b.c3Revision > 0) v += "-C3." + b.c3Revision
         return v
     }
     function bankSizeText(b) {

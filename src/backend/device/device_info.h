@@ -60,11 +60,8 @@ struct DeviceInfo {
     QString fwVersionString() const {
         if (!hasDeviceInfo())
             return QString();
-        QString base = QString("v%1.%2.%3.%4")
+        return QString("v%1.%2.%3.%4")
             .arg(fwMajor).arg(fwMinor).arg(fwBuild).arg(fwRC);
-        if (c3Revision > 0)
-            base += QString("-C3.%1").arg(c3Revision);
-        return base;
     }
 
     QString sdCapacityString() const {

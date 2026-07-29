@@ -28,7 +28,6 @@ Item {
         if (isBankEmpty(bank)) return "Empty"
         var v = "v" + bank.major + "." + bank.minor + "." +
                 bank.build + "." + bank.rc
-        if (bank.c3Revision > 0) v += "-C3." + bank.c3Revision
         return v
     }
 
