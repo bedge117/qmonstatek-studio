@@ -242,9 +242,9 @@ ScrollView {
             Layout.rightMargin: 24
             spacing: 8
             Label { text: "Update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "Update All";     highlighted: true; onClicked: { /* already here */ } }
             Button { text: "M1 Firmware";    onClicked: view.requestChip("m1") }
             Button { text: "ESP32 Firmware"; onClicked: view.requestChip("esp") }
-            Button { text: "Update All";     highlighted: true; onClicked: { /* already here */ } }
         }
 
         Label {

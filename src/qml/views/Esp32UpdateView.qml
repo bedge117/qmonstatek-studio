@@ -619,6 +619,10 @@ Item {
 
             Label { text: "Update:"; font.pixelSize: 13; color: Material.hintTextColor }
             Button {
+                text: "Update All"
+                onClicked: view.requestChip("all")
+            }
+            Button {
                 text: "M1 Firmware"
                 onClicked: view.requestChip("m1")
             }
@@ -626,10 +630,6 @@ Item {
                 text: "ESP32 Firmware"
                 highlighted: true            // active pane
                 onClicked: { /* already here */ }
-            }
-            Button {
-                text: "Update All"
-                onClicked: view.requestChip("all")
             }
         }
 
