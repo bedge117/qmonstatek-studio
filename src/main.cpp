@@ -101,6 +101,8 @@ int main(int argc, char *argv[])
     appUpdateChecker.setRepoUrl("bedge117/qmonstatek-studio");
     GithubChecker esp32Checker;
     esp32Checker.setRepoUrl("bedge117/m1-esp32-brain");
+    GithubChecker catalogChecker;                        // App Catalog (m1os-sdk app releases)
+    catalogChecker.setRepoUrl("bedge117/m1os-sdk");
     SelfUpdater selfUpdater;
     DfuFlasher dfuFlasher;
     SwdRecovery swdRecovery;
@@ -118,6 +120,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("githubChecker", &githubChecker);
     engine.rootContext()->setContextProperty("appUpdateChecker", &appUpdateChecker);
     engine.rootContext()->setContextProperty("esp32Checker", &esp32Checker);
+    engine.rootContext()->setContextProperty("catalogChecker", &catalogChecker);
     engine.rootContext()->setContextProperty("selfUpdater", &selfUpdater);
     engine.rootContext()->setContextProperty("dfuFlasher", &dfuFlasher);
     engine.rootContext()->setContextProperty("swdRecovery", &swdRecovery);
