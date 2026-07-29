@@ -351,7 +351,8 @@ Item {
                         Label { text: "Accent color:" }
                         Repeater {
                             model: [
-                                { key: "green",   col: "#2FBF71", label: "Emerald (default)" },
+                                { key: "red",     col: "#E01E2D", label: "Crimson (default)" },
+                                { key: "green",   col: "#2FBF71", label: "Emerald" },
                                 { key: "magenta", col: "#E24C82", label: "Monstatek magenta" },
                                 { key: "indigo",  col: "#7C6CF0", label: "Indigo" },
                                 { key: "amber",   col: "#F0A83A", label: "Amber" },

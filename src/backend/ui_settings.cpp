@@ -51,7 +51,7 @@ void UiSettings::setCaseColor(const QString &c)
 QString UiSettings::accent() const
 {
     QSettings s;
-    return s.value(QStringLiteral("appearance/accent"), QStringLiteral("green")).toString();
+    return s.value(QStringLiteral("appearance/accent"), QStringLiteral("red")).toString();
 }
 
 void UiSettings::setAccent(const QString &a)

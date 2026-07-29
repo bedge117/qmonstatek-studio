@@ -207,7 +207,8 @@ ApplicationWindow {
         case "indigo":  return "#7C6CF0"   // modern indigo-violet
         case "amber":   return "#F0A83A"   // warm amber
         case "cyan":    return "#2CB8C6"   // teal-cyan
-        default:        return "#2FBF71"   // refined green (default)
+        case "green":   return "#2FBF71"   // refined green
+        default:        return "#E01E2D"   // crimson — matches the qMonstatek Studio logo (default "red")
         }
     }
     // Four themes: dark / light are the Material defaults; chrome is a silvery
