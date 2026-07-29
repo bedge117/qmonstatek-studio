@@ -3,59 +3,84 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// App Catalog — the modular "app store". Lists prebuilt .m1app apps published to
-// the M1OS SDK repo and installs them straight to the M1's SD card (0:/apps/)
-// over the File RPC — no reflashing. Developers publish apps to one place; users
-// pick what they want and organize the menu.
+// App Catalog — the modular "app store". Lists .m1app apps published to the M1OS
+// SDK repo (with category + tags from catalog.json) and installs them straight to
+// the M1's SD card (0:/apps/) over the File RPC — no reflashing. Category filter +
+// search so a growing catalog stays browsable.
 Item {
     id: view
 
     readonly property string catalogRepo: "bedge117/m1os-sdk"
     readonly property string catalogTag: "apps-v1"
-    property var apps: []            // { name, url, size }
+    // Manifest + downloads use raw.githubusercontent.com / github.com (release
+    // download host) — NOT the rate-limited api.github.com.
+    readonly property string manifestUrl: "https://raw.githubusercontent.com/" + catalogRepo + "/main/catalog.json"
+    readonly property string dlBase: "https://github.com/" + catalogRepo + "/releases/download/" + catalogTag + "/"
+
+    property var apps: []            // full list: { name, file, size, category, tags, desc }
+    property var categories: []      // from the manifest
+    property var shown: []           // filtered view
+    property string filterCategory: "All"
+    property string searchText: ""
     property string status: ""
     property bool loading: false
-    property string installing: ""   // name of the app currently installing
+    property string installing: ""   // .m1app filename currently installing
 
     function fmtSize(b) { return b > 1024 ? (b / 1024).toFixed(1) + " KB" : b + " B" }
 
+    function applyFilter() {
+        var q = view.searchText.toLowerCase()
+        var out = []
+        for (var i = 0; i < view.apps.length; i++) {
+            var a = view.apps[i]
+            if (view.filterCategory !== "All" && a.category !== view.filterCategory) continue
+            if (q.length > 0) {
+                var hay = (a.name + " " + (a.desc || "") + " " + ((a.tags || []).join(" "))).toLowerCase()
+                if (hay.indexOf(q) < 0) continue
+            }
+            out.push(a)
+        }
+        view.shown = out
+    }
+    onFilterCategoryChanged: applyFilter()
+    onSearchTextChanged: applyFilter()
+
     function refresh() {
         view.loading = true
-        view.status = "Loading apps from " + catalogRepo + "…"
+        view.status = "Loading apps…"
         var xhr = new XMLHttpRequest()
+        xhr.timeout = 15000
+        xhr.ontimeout = function() { view.loading = false; view.status = "Timed out — check your connection." }
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
             view.loading = false
             if (xhr.status === 200) {
                 try {
-                    var rel = JSON.parse(xhr.responseText)
-                    var a = rel.assets || []
-                    var out = []
-                    for (var i = 0; i < a.length; i++) {
-                        if ((a[i].name || "").indexOf(".m1app") >= 0)
-                            out.push({ name: a[i].name, url: a[i].browser_download_url, size: a[i].size || 0 })
-                    }
-                    view.apps = out
-                    view.status = out.length + " app(s) available"
+                    var m = JSON.parse(xhr.responseText)
+                    view.apps = m.apps || []
+                    view.categories = m.categories || []
+                    view.applyFilter()
+                    view.status = view.apps.length + " app(s) available"
                 } catch (e) {
-                    view.status = "Error parsing catalog response"
+                    view.status = "Error parsing catalog"
                 }
-            } else if (xhr.status === 404) {
-                view.status = "Catalog not reachable — is " + catalogRepo + " public?"
+            } else if (xhr.status === 0) {
+                view.status = "Can't reach the catalog — check your internet/DNS."
             } else {
                 view.status = "Error loading catalog (HTTP " + xhr.status + ")"
             }
         }
-        xhr.open("GET", "https://api.github.com/repos/" + catalogRepo + "/releases/tags/" + catalogTag)
+        xhr.open("GET", view.manifestUrl)
+        xhr.setRequestHeader("User-Agent", "qMonstatekStudio")
         xhr.send()
     }
 
-    function install(name, url) {
+    function install(app) {
         if (!m1device.connected) { view.status = "Connect your M1 first."; return }
         if (view.installing !== "") { view.status = "An install is already in progress."; return }
-        view.installing = name
-        view.status = "Downloading " + name + "…"
-        catalogChecker.downloadAsset(url, selfUpdater.tempDir() + "/" + name)
+        view.installing = app.file
+        view.status = "Downloading " + app.name + "…"
+        catalogChecker.downloadAsset(view.dlBase + app.file, selfUpdater.tempDir() + "/" + app.file)
     }
 
     // download (catalogChecker) -> upload to SD (m1device) -> done
@@ -91,26 +116,32 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 24
-        spacing: 16
+        spacing: 14
 
         Label { text: "App Catalog"; font.pixelSize: 24; font.bold: true }
 
         Label {
             text: "Install modular apps to your M1's SD card (0:/apps/) — no reflashing. Installed " +
-                  "apps show up in the device Apps menu, and you arrange them however you like. " +
-                  "Published by developers to " + catalogRepo + "."
+                  "apps show up in the device Apps menu. Published by developers to " + catalogRepo + "."
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
             font.pixelSize: 12
             color: Material.hintTextColor
         }
 
+        // Controls: refresh, status, search
         RowLayout {
             spacing: 12
             Button {
                 text: view.loading ? "Loading…" : "Refresh"
                 enabled: !view.loading
                 onClicked: view.refresh()
+            }
+            TextField {
+                Layout.preferredWidth: 240
+                placeholderText: "Search apps, tags…"
+                text: view.searchText
+                onTextEdited: view.searchText = text
             }
             Label {
                 text: view.status
@@ -120,13 +151,22 @@ Item {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
-            Label {
-                textFormat: Text.RichText
-                linkColor: "#8FCBFF"
-                font.pixelSize: 12
-                text: "<a href='r'>Open on GitHub</a>"
-                onLinkActivated: Qt.openUrlExternally("https://github.com/" + view.catalogRepo)
-                MouseArea { anchors.fill: parent; acceptedButtons: Qt.NoButton; cursorShape: Qt.PointingHandCursor }
+        }
+
+        // Category filter chips
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
+            Repeater {
+                model: ["All"].concat(view.categories)
+                delegate: Button {
+                    text: modelData
+                    flat: view.filterCategory !== modelData
+                    highlighted: view.filterCategory === modelData
+                    font.pixelSize: 12
+                    padding: 6
+                    onClicked: view.filterCategory = modelData
+                }
             }
         }
 
@@ -140,7 +180,7 @@ Item {
                 spacing: 10
 
                 Repeater {
-                    model: view.apps
+                    model: view.shown
                     delegate: Pane {
                         Layout.fillWidth: true
                         Material.elevation: 0
@@ -156,28 +196,42 @@ Item {
                         RowLayout {
                             anchors.fill: parent
                             spacing: 12
-                            Label { text: "🧩"; font.pixelSize: 22 }
+                            Label { text: "🧩"; font.pixelSize: 22; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2 }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
-                                Label { text: modelData.name.replace(".m1app", ""); font.bold: true; font.pixelSize: 14 }
-                                Label { text: view.fmtSize(modelData.size); font.pixelSize: 11; color: Material.hintTextColor }
+                                RowLayout {
+                                    spacing: 8
+                                    Label { text: modelData.name; font.bold: true; font.pixelSize: 14 }
+                                    Rectangle {
+                                        visible: (modelData.category || "").length > 0
+                                        radius: 4
+                                        color: Qt.rgba(Material.accent.r, Material.accent.g, Material.accent.b, 0.18)
+                                        implicitWidth: catLbl.implicitWidth + 12
+                                        implicitHeight: catLbl.implicitHeight + 4
+                                        Label { id: catLbl; anchors.centerIn: parent; text: modelData.category; font.pixelSize: 10; color: Material.accent }
+                                    }
+                                }
+                                Label { text: modelData.desc || ""; font.pixelSize: 11; color: Material.hintTextColor; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                Label { text: view.fmtSize(modelData.size) + "   " + ((modelData.tags || []).join(" · ")); font.pixelSize: 10; color: Material.hintTextColor }
                             }
                             Button {
-                                text: view.installing === modelData.name ? "Installing…"
+                                text: view.installing === modelData.file ? "Installing…"
                                                                          : (m1device.connected ? "Install to SD" : "Connect M1")
                                 enabled: m1device.connected && view.installing === ""
                                 highlighted: true
-                                onClicked: view.install(modelData.name, modelData.url)
+                                Layout.alignment: Qt.AlignVCenter
+                                onClicked: view.install(modelData)
                             }
                         }
                     }
                 }
 
                 Label {
-                    visible: view.apps.length === 0 && !view.loading
-                    text: "No apps to show yet. As developers publish .m1app apps to the catalog, " +
-                          "they'll appear here ready to install."
+                    visible: view.shown.length === 0 && !view.loading
+                    text: view.apps.length === 0
+                          ? "No apps to show yet. As developers publish apps to the catalog, they'll appear here."
+                          : "No apps match this filter."
                     color: Material.hintTextColor
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
