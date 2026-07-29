@@ -12,6 +12,11 @@
 #include <QStandardPaths>
 #include <QDir>
 #include <QtQml>
+#ifdef Q_OS_WIN
+#include <QWindow>
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 #include "device/m1_device.h"
 #include "device/screen_canvas.h"
@@ -135,6 +140,19 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty()) {
         return -1;
     }
+
+#ifdef Q_OS_WIN
+    // Native Windows 11 rounded corners on the frameless window (soft no-op on
+    // Windows 10 and earlier). Rounds the outer window so it doesn't read as a
+    // sharp XP-era rectangle.
+    if (auto *win = qobject_cast<QWindow *>(engine.rootObjects().first())) {
+        const HWND hwnd = reinterpret_cast<HWND>(win->winId());
+        const DWORD DWMWA_CORNER_PREFERENCE = 33; // DWMWA_WINDOW_CORNER_PREFERENCE
+        const DWORD DWMWCP_ROUND = 2;
+        DwmSetWindowAttribute(hwnd, DWMWA_CORNER_PREFERENCE,
+                              &DWMWCP_ROUND, sizeof(DWMWCP_ROUND));
+    }
+#endif
 
     return app.exec();
 }

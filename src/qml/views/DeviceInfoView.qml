@@ -268,73 +268,80 @@ ScrollView {
             }
         }
 
-        // ── Connection card (its own card, under the device) ──
-        Pane {
+        // ── Connection + Battery, side by side directly below the device skin ──
+        RowLayout {
             visible: m1device.connected
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Math.min(view.width - 48, 420)
-            Material.elevation: 0
-            padding: 16
-            background: Rectangle {
-                radius: 12
-                color: Material.theme === Material.Dark ? Qt.lighter(Material.backgroundColor, 1.35)
-                                                        : Qt.darker(Material.backgroundColor, 1.03)
-                border.width: 1
-                border.color: Material.theme === Material.Dark ? Qt.rgba(1, 1, 1, 0.08)
-                                                               : Qt.rgba(0, 0, 0, 0.10)
-            }
+            Layout.preferredWidth: Math.min(view.width - 48, 760)
+            spacing: 16
 
-            RowLayout {
-                anchors.fill: parent
-                spacing: 12
-                Label { text: "🔌"; font.pixelSize: 18 }
-                ColumnLayout {
-                    spacing: 2
-                    Layout.fillWidth: true
-                    Label { text: "Connection"; font.bold: true; color: Material.accent; font.pixelSize: 13 }
-                    Label {
-                        text: m1device.portName + "  ·  " + m1device.connectionType
-                        font.pixelSize: 14
+            // Connection card (left)
+            Pane {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                Material.elevation: 0
+                padding: 16
+                background: Rectangle {
+                    radius: 12
+                    color: Material.theme === Material.Dark ? Qt.lighter(Material.backgroundColor, 1.35)
+                                                            : Qt.darker(Material.backgroundColor, 1.03)
+                    border.width: 1
+                    border.color: Material.theme === Material.Dark ? Qt.rgba(1, 1, 1, 0.08)
+                                                                   : Qt.rgba(0, 0, 0, 0.10)
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 12
+                    Label { text: "🔌"; font.pixelSize: 18 }
+                    ColumnLayout {
+                        spacing: 2
+                        Layout.fillWidth: true
+                        Label { text: "Connection"; font.bold: true; color: Material.accent; font.pixelSize: 13 }
+                        Label {
+                            text: m1device.portName + "  ·  " + m1device.connectionType
+                            font.pixelSize: 14
+                        }
                     }
                 }
             }
-        }
 
-        // ── Battery details card ──
-        Pane {
-            visible: m1device.connected && m1device.hasDeviceInfo
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: Math.min(view.width - 48, 420)
-            Material.elevation: 0
-            padding: 16
-            background: Rectangle {
-                radius: 12
-                color: Material.theme === Material.Dark ? Qt.lighter(Material.backgroundColor, 1.35)
-                                                        : Qt.darker(Material.backgroundColor, 1.03)
-                border.width: 1
-                border.color: Material.theme === Material.Dark ? Qt.rgba(1, 1, 1, 0.08)
-                                                               : Qt.rgba(0, 0, 0, 0.10)
-            }
-
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 6
-                Label { text: "Battery"; font.bold: true; color: Material.accent; font.pixelSize: 13 }
-                GridLayout {
-                    columns: 4
-                    columnSpacing: 14
-                    rowSpacing: 4
-                    Label { text: "Voltage"; font.pixelSize: 11; color: Material.hintTextColor }
-                    Label { text: (m1device.batteryVoltage / 1000.0).toFixed(2) + " V"; font.pixelSize: 12 }
-                    Label { text: "Current"; font.pixelSize: 11; color: Material.hintTextColor }
-                    Label { text: m1device.batteryCurrent + " mA"; font.pixelSize: 12 }
-                    Label { text: "Temp"; font.pixelSize: 11; color: Material.hintTextColor }
-                    Label { text: m1device.batteryTemp + " °C"; font.pixelSize: 12 }
-                    Label { text: "Health"; font.pixelSize: 11; color: Material.hintTextColor }
-                    Label {
-                        text: m1device.batteryHealth + "%"
-                        font.pixelSize: 12
-                        color: m1device.batteryHealth > 70 ? Material.foreground : "#F44336"
+            // Battery card (right)
+            Pane {
+                visible: m1device.hasDeviceInfo
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                Material.elevation: 0
+                padding: 16
+                background: Rectangle {
+                    radius: 12
+                    color: Material.theme === Material.Dark ? Qt.lighter(Material.backgroundColor, 1.35)
+                                                            : Qt.darker(Material.backgroundColor, 1.03)
+                    border.width: 1
+                    border.color: Material.theme === Material.Dark ? Qt.rgba(1, 1, 1, 0.08)
+                                                                   : Qt.rgba(0, 0, 0, 0.10)
+                }
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 6
+                    Label { text: "Battery"; font.bold: true; color: Material.accent; font.pixelSize: 13 }
+                    GridLayout {
+                        columns: 4
+                        columnSpacing: 14
+                        rowSpacing: 4
+                        Label { text: "Voltage"; font.pixelSize: 11; color: Material.hintTextColor }
+                        Label { text: (m1device.batteryVoltage / 1000.0).toFixed(2) + " V"; font.pixelSize: 12 }
+                        Label { text: "Current"; font.pixelSize: 11; color: Material.hintTextColor }
+                        Label { text: m1device.batteryCurrent + " mA"; font.pixelSize: 12 }
+                        Label { text: "Temp"; font.pixelSize: 11; color: Material.hintTextColor }
+                        Label { text: m1device.batteryTemp + " °C"; font.pixelSize: 12 }
+                        Label { text: "Health"; font.pixelSize: 11; color: Material.hintTextColor }
+                        Label {
+                            text: m1device.batteryHealth + "%"
+                            font.pixelSize: 12
+                            color: m1device.batteryHealth > 70 ? Material.foreground : "#F44336"
+                        }
                     }
                 }
             }

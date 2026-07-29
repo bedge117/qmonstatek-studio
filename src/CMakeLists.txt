@@ -77,6 +77,7 @@ target_link_libraries(qmonstatek PRIVATE
 # Platform-specific resources
 if(WIN32)
     target_sources(qmonstatek PRIVATE resources/app.rc)
+    target_link_libraries(qmonstatek PRIVATE dwmapi)   # DwmSetWindowAttribute (rounded corners)
 elseif(APPLE)
     set(MACOSX_BUNDLE_ICON_FILE qmonstatek.icns)
     set(ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/qmonstatek.icns")
