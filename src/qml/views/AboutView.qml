@@ -30,7 +30,7 @@ Item {
 
         // App title
         Label {
-            text: "qMonstatek"
+            text: "qMonstatek Studio"
             font.pixelSize: 36
             font.bold: true
             color: Material.accent
@@ -330,7 +330,7 @@ Item {
             spacing: 8
 
             Label {
-                text: "Open Source — github.com/bedge117/qMonstatek"
+                text: "Open Source — github.com/bedge117/qmonstatek-studio"
                 font.pixelSize: 12
                 color: Material.hintTextColor
                 Layout.alignment: Qt.AlignHCenter

@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 800
     minimumHeight: 660
     visible: true
-    title: "qMonstatek" + (m1device.connected ? " — " + m1device.portName : "")
+    title: "qMonstatek Studio" + (m1device.connected ? " — " + m1device.portName : "")
     
     property string filePathFilter: Qt.platform.os === "windows" ? "file:///" : "file://"
 

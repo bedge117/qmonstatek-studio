@@ -9,15 +9,15 @@
 ;   From Inno Setup IDE: File → Open → this file → Compile
 ;   Or CLI: iscc.exe qmonstatek.iss
 
-#define MyAppName "qMonstatek"
-#define MyAppVersion "2.10.1"
+#define MyAppName "qMonstatek Studio"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "MonstaTek"
 #define MyAppExeName "qmonstatek.exe"
-#define MyAppURL "https://github.com/bedge117/qMonstatek"
+#define MyAppURL "https://github.com/bedge117/qmonstatek-studio"
 #define DeployDir "..\deploy"
 
 [Setup]
-AppId={{B8E7D3A1-4F2C-4E8A-9D6B-1A3C5F7E9B2D}
+AppId={{B5B3D5FE-A6FA-4481-848E-BDAD383A3973}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -28,7 +28,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=..\installer_output
-OutputBaseFilename=qMonstatek_v{#MyAppVersion}_setup
+OutputBaseFilename=qMonstatekStudio_v{#MyAppVersion}_setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

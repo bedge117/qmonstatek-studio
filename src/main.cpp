@@ -61,9 +61,9 @@ int main(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
-    app.setApplicationName("qMonstatek");
+    app.setApplicationName("qMonstatek Studio");
     app.setOrganizationName("Monstatek");
-    app.setApplicationVersion("2.10.1");
+    app.setApplicationVersion("1.0.0");
 
     // Open log file in temp directory (avoids write permission issues in Program Files)
     QString logPath = QDir::tempPath() + "/qmonstatek.log";
@@ -90,7 +90,7 @@ int main(int argc, char *argv[])
     GithubChecker githubChecker;
     githubChecker.setPersistKey("firmware/repoUrl");
     GithubChecker appUpdateChecker;
-    appUpdateChecker.setRepoUrl("bedge117/qMonstatek");
+    appUpdateChecker.setRepoUrl("bedge117/qmonstatek-studio");
     GithubChecker esp32Checker;
     esp32Checker.setRepoUrl("bedge117/m1-esp32-brain");   // default before persist load
     esp32Checker.setPersistKey("firmware/espRepoUrl");    // user-selectable in Settings
