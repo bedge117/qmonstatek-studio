@@ -1,8 +1,8 @@
 /*
  * github_checker.h — GitHub Releases API client
  *
- * Checks for new firmware releases on a configurable GitHub repository.
- * Default: bedge117/M1
+ * Checks for new firmware releases on a GitHub repository.
+ * Default: bedge117/M1OS (hardcoded for the M1OS product family).
  */
 
 #ifndef GITHUB_CHECKER_H
@@ -107,7 +107,7 @@ private slots:
 
 private:
     QNetworkAccessManager m_nam;
-    QString m_repoUrl = "bedge117/M1";
+    QString m_repoUrl = "bedge117/M1OS";
     QString m_persistKey;
     QString m_downloadDest;
     bool    m_checking = false;

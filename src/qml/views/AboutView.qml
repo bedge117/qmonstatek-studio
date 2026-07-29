@@ -38,10 +38,19 @@ Item {
         }
 
         Label {
-            text: "Desktop Companion for Monstatek M1"
+            text: "Companion for M1OS — the modular M1 firmware"
             font.pixelSize: 16
             Layout.alignment: Qt.AlignHCenter
             color: Material.hintTextColor
+        }
+
+        Label {
+            text: "by C3"
+            font.pixelSize: 14
+            font.bold: true
+            color: Material.accent
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 2
         }
 
         Label {

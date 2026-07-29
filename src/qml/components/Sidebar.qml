@@ -52,13 +52,10 @@ Rectangle {
             if (menuItems[i].name === name) { selectedIndex = i; return }
     }
     readonly property bool showCompatibleItems: m1device.connected && m1device.hasDeviceInfo
-    // The minimal Recovery FW reports v0.8.0.0-C3.1 — a stripped image whose only
-    // job is to re-flash. Treat it as "not a working FW" so the recovery tools stay
+    // The minimal Recovery FW (fwVariant 1) is a stripped image whose only job is
+    // to re-flash. Treat it as "not a working FW" so the recovery tools stay
     // available on a device that still needs restoring.
-    readonly property bool isRecoveryFw: m1device.hasDeviceInfo
-                                         && m1device.fwMajor === 0 && m1device.fwMinor === 8
-                                         && m1device.fwBuild === 0 && m1device.fwRC === 0
-                                         && m1device.c3Revision === 1
+    readonly property bool isRecoveryFw: m1device.hasDeviceInfo && m1device.fwVariant === 1
     // A healthy, full firmware is connected. When true we hide the recovery tools;
     // when false (no device, stock/incompatible FW, or the Recovery FW) we show them.
     readonly property bool workingFwRecognized: showCompatibleItems && !isRecoveryFw

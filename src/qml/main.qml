@@ -425,6 +425,46 @@ ApplicationWindow {
         id: guidedEspDialog
     }
 
+    // ── Classic (fully-bundled C3) firmware detected ──
+    // qMonstatek Studio manages the M1OS modular firmware. When a device running
+    // the classic C3 fully-bundled firmware connects (c3Revision > 0), point the
+    // user to the qMonstatek app or an M1OS upgrade rather than managing it here.
+    property bool classicFwPrompted: false
+    Dialog {
+        id: classicFwDialog
+        anchors.centerIn: parent
+        width: Math.min((parent ? parent.width : 480) - 80, 460)
+        modal: true
+        title: "Classic C3 firmware detected"
+        standardButtons: Dialog.Ok
+        ColumnLayout {
+            width: parent.width
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.pixelSize: 13
+                text: "This device is running the classic C3 fully-bundled firmware " +
+                      "(revision " + m1device.c3Revision + ").\n\n" +
+                      "qMonstatek Studio manages the M1OS modular firmware. For this " +
+                      "device, use the qMonstatek desktop app — or upgrade it to M1OS " +
+                      "from the Firmware Update page."
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.RichText
+                linkColor: "#8FCBFF"
+                font.pixelSize: 12
+                text: "<a href='q'>Get qMonstatek</a>     <a href='m'>About M1OS</a>"
+                onLinkActivated: function(link) {
+                    Qt.openUrlExternally(link === 'q'
+                        ? "https://github.com/bedge117/qMonstatek/releases"
+                        : "https://github.com/bedge117/M1OS")
+                }
+            }
+        }
+    }
+
     // Auto-jump to Factory Restore when the device comes up on the Restore Host
     // (fw_variant == 2) — Stage 1 flashed it and it just rebooted.
     Connections {
@@ -492,6 +532,7 @@ ApplicationWindow {
                     sidebar.selectedIndex = 0
                 }
             } else {
+                root.classicFwPrompted = false   // re-arm the classic-FW prompt
                 // No normal device — watch for one appearing in DFU mode so the
                 // welcome screen can offer "Setup M1". Harmless if CubeProgrammer
                 // isn't installed (the scan no-ops).
@@ -516,17 +557,21 @@ ApplicationWindow {
             if (m1device.hasDeviceInfo) {
                 // Compatible firmware detected
                 incompatibleCheckTimer.stop()
+                // Classic C3 fully-bundled firmware (c3Revision > 0) — Studio manages
+                // M1OS; prompt once per connection to use qMonstatek or upgrade.
+                if (m1device.c3Revision > 0 && !root.classicFwPrompted) {
+                    root.classicFwPrompted = true
+                    classicFwDialog.open()
+                }
                 // Resume a one-click Update All that was mid-flash when the device
                 // rebooted — return to that tab so the user can re-run it.
                 if (root.updateAllActive) {
                     root.showFwChip("all")
                     return
                 }
-                // The minimal Recovery FW reports v0.8.0.0-C3.1 — keep the recovery
-                // tools open for it so it can still be re-flashed.
-                var isRecovery = (m1device.fwMajor === 0 && m1device.fwMinor === 8 &&
-                                  m1device.fwBuild === 0 && m1device.fwRC === 0 &&
-                                  m1device.c3Revision === 1)
+                // The minimal Recovery FW (fwVariant 1) — keep the recovery tools
+                // open for it so it can still be re-flashed.
+                var isRecovery = (m1device.fwVariant === 1)
                 var idx = contentStack.currentIndex
                 // Placeholders (12/13) always yield; the real DFU Flash (6) and SWD
                 // Flash (7) views yield only for a genuine working firmware. Close any

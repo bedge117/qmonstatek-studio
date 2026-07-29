@@ -87,13 +87,15 @@ int main(int argc, char *argv[])
 
     // Create backend objects
     M1Device device;
+    // Update sources are hardcoded to the M1OS product family — no user-selectable
+    // repos. M1 firmware -> M1OS, ESP brain -> shared m1-esp32-brain, the desktop
+    // app self-updates from qmonstatek-studio.
     GithubChecker githubChecker;
-    githubChecker.setPersistKey("firmware/repoUrl");
+    githubChecker.setRepoUrl("bedge117/M1OS");
     GithubChecker appUpdateChecker;
     appUpdateChecker.setRepoUrl("bedge117/qmonstatek-studio");
     GithubChecker esp32Checker;
-    esp32Checker.setRepoUrl("bedge117/m1-esp32-brain");   // default before persist load
-    esp32Checker.setPersistKey("firmware/espRepoUrl");    // user-selectable in Settings
+    esp32Checker.setRepoUrl("bedge117/m1-esp32-brain");
     SelfUpdater selfUpdater;
     DfuFlasher dfuFlasher;
     SwdRecovery swdRecovery;
