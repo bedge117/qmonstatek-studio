@@ -330,7 +330,7 @@ ApplicationWindow {
                                       "dfuFlash", "swdRecovery", "debugTerminal",
                                       "settings", "power", "about",
                                       "welcome", "incompatible", "factoryRestore",
-                                      "updateAll"]
+                                      "updateAll", "appCatalog"]
     // True while a one-click Update All is mid-flash, so a reboot mid-process
     // returns to that tab when the device reconnects.
     property bool updateAllActive: false
@@ -484,6 +484,8 @@ ApplicationWindow {
                 onRequestChip: function(which) { root.showFwChip(which) }
                 onUpdateInFlight: function(active) { root.updateAllActive = active }
             }
+
+            AppCatalogView     { id: appCatalogView }      // 16
         }
     }
 
@@ -574,6 +576,7 @@ ApplicationWindow {
             case "connect":         return m1device.connected ? 13 : 12
             case "factoryRestore":  return 14
             case "updateAll":       return 15
+            case "appCatalog":      return 16
             default:                return 0
         }
     }

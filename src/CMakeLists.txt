@@ -37,6 +37,7 @@ qt_add_qml_module(qmonstatek
         qml/views/PowerView.qml
         qml/views/SettingsView.qml
         qml/views/AboutView.qml
+        qml/views/AppCatalogView.qml
         qml/views/DfuFlashView.qml
         qml/views/SwdRecoveryView.qml
 )
