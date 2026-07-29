@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Window
 import "components"
 import "views"
 
@@ -11,6 +12,7 @@ ApplicationWindow {
     height: 740
     minimumWidth: 800
     minimumHeight: 660
+    flags: Qt.Window | Qt.FramelessWindowHint
     visible: true
     title: "qMonstatek Studio" + (m1device.connected ? " — " + m1device.portName : "")
     
@@ -255,24 +257,71 @@ ApplicationWindow {
         }
     }
 
-    // ── Status Bar ──
-    header: StatusBar {
-        id: statusBar
-        updateAvailable: root.appUpdateAvailable
-        updateVersion: root.appUpdateVersion
-        onOpenUpdate: {
-            contentStack.currentIndex = viewIndex("about")
-            sidebar.selectedIndex = viewIndex("about")
+    // ── Custom title bar + Status Bar (frameless window chrome) ──
+    header: ColumnLayout {
+        spacing: 0
+
+        TitleBar {
+            Layout.fillWidth: true
+            winTitle: "qMonstatek Studio" + (m1device.connected ? "  —  " + m1device.portName : "")
+            maximized: root.visibility === Window.Maximized
+            onMinimize: root.showMinimized()
+            onToggleMax: root.visibility = (root.visibility === Window.Maximized
+                                            ? Window.Windowed : Window.Maximized)
+            onCloseWindow: root.close()
+            onStartMove: root.startSystemMove()
         }
-        fwUpdateAvailable: root.fwUpdateBanner
-        fwUpdateText: root.fwUpdateBannerText
-        // The banner is the entry point to the one-click updater.
-        onOpenFirmwareUpdate: root.showFwChip("all")
-        // Guided setup follow-up: M1 core installed via DFU, ESP still needs the
-        // compatible (brain) firmware — show until it actually answers the protocol.
-        setupPending: uiSettings.guidedEspPending && m1device.connected
-                      && m1device.hasDeviceInfo && !root.espBrainRunning
-        onOpenSetup: guidedEspDialog.open()
+
+        StatusBar {
+            id: statusBar
+            Layout.fillWidth: true
+            updateAvailable: root.appUpdateAvailable
+            updateVersion: root.appUpdateVersion
+            onOpenUpdate: {
+                contentStack.currentIndex = viewIndex("about")
+                sidebar.selectedIndex = viewIndex("about")
+            }
+            fwUpdateAvailable: root.fwUpdateBanner
+            fwUpdateText: root.fwUpdateBannerText
+            // The banner is the entry point to the one-click updater.
+            onOpenFirmwareUpdate: root.showFwChip("all")
+            // Guided setup follow-up: M1 core installed via DFU, ESP still needs the
+            // compatible (brain) firmware — show until it actually answers the protocol.
+            setupPending: uiSettings.guidedEspPending && m1device.connected
+                          && m1device.hasDeviceInfo && !root.espBrainRunning
+            onOpenSetup: guidedEspDialog.open()
+        }
+    }
+
+    // ── Frameless resize grips — thin edge/corner areas hand resizing to the OS ──
+    Item {
+        anchors.fill: parent
+        z: 10000
+        MouseArea {
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: 5; cursorShape: Qt.SizeHorCursor; acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemResize(Qt.LeftEdge)
+        }
+        MouseArea {
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            width: 5; cursorShape: Qt.SizeHorCursor; acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemResize(Qt.RightEdge)
+        }
+        MouseArea {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: 5; cursorShape: Qt.SizeVerCursor; acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemResize(Qt.BottomEdge)
+        }
+        MouseArea {
+            anchors { right: parent.right; bottom: parent.bottom }
+            width: 12; height: 12; cursorShape: Qt.SizeFDiagCursor; acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
+        }
+        MouseArea {
+            anchors { left: parent.left; bottom: parent.bottom }
+            width: 12; height: 12; cursorShape: Qt.SizeBDiagCursor; acceptedButtons: Qt.LeftButton
+            onPressed: root.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
+        }
     }
 
     // Screen order in the StackLayout (indices 0-11); used for M1 Back navigation.

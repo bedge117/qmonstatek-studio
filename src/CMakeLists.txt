@@ -17,6 +17,7 @@ qt_add_qml_module(qmonstatek
         qml/main.qml
         qml/components/Sidebar.qml
         qml/components/StatusBar.qml
+        qml/components/TitleBar.qml
         qml/components/DeviceSelector.qml
         qml/components/VirtualButtonPad.qml
         qml/components/MonoDisplay.qml
