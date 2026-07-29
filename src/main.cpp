@@ -74,7 +74,7 @@ int main(int argc, char *argv[])
         fprintf(s_logFile, "qMonstatek: starting... (log file active)\n");
         fflush(s_logFile);
     }
-    app.setWindowIcon(QIcon(":/icons/app_icon.png"));
+    app.setWindowIcon(QIcon(":/icons/logo.png"));
 
     QQuickStyle::setStyle("Material");
 

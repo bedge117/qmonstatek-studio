@@ -28,6 +28,17 @@ Item {
 
             Item { Layout.fillHeight: true }
 
+        // Logo
+        Image {
+            source: "qrc:/icons/logo.png"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 140
+            Layout.preferredHeight: 140
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+        }
+
         // App title
         Label {
             text: "qMonstatek Studio"
