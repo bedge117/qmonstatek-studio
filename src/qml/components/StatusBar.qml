@@ -244,12 +244,18 @@ ToolBar {
             spacing: 4
 
             Label {
-                text: m1device.batteryCharging ? "⚡" : "🔋"
+                // Match the physical M1 status order: battery, percentage, charge.
+                text: "🔋"
                 font.pixelSize: 14
             }
             Label {
                 text: m1device.batteryLevel + "%"
                 font.pixelSize: 12
+            }
+            Label {
+                visible: m1device.batteryCharging || m1device.chargeState > 0
+                text: "⚡"
+                font.pixelSize: 14
             }
         }
 

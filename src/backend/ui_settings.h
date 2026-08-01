@@ -18,7 +18,7 @@ class UiSettings : public QObject {
     /* App theme: "dark" (default), "light", "chrome" (silvery light), or
      * "hacker" (black background, green text). Persisted across runs. */
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
-    /* M1 device-skin case color: white/black/clear/orange/green. Persisted. */
+    /* M1 device-skin case color: white/black/clear/orange/green/red. Persisted. */
     Q_PROPERTY(QString caseColor READ caseColor WRITE setCaseColor NOTIFY caseColorChanged)
     /* App accent style: green (default) / magenta / indigo / amber / cyan. Persisted. */
     Q_PROPERTY(QString accent READ accent WRITE setAccent NOTIFY accentChanged)

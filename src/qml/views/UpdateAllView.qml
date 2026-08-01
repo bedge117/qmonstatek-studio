@@ -14,9 +14,8 @@ import "../components"
 // Only works on COMPATIBLE firmware (any C3 build / Recovery / Restore Host), which
 // exposes the update RPC. On genuine stock (incompatible) qM can't flash over USB —
 // that must start from DFU Flash, which this screen points to.
-ScrollView {
+Item {
     id: view
-    contentWidth: availableWidth
 
     // Switch to another chip's pane (wired in main.qml).
     signal requestChip(string which)
@@ -40,11 +39,19 @@ ScrollView {
     property int    lastPct: -1
     property string espPath: ""
     property string m1Path: ""
+    // Automatic update target: both chips (default), M1 only, or ESP32 only.
+    // The selected scope drives the same staged flasher; it never routes through
+    // either manual-tab release workflow.
+    property string updateScope: "both"
 
     readonly property bool compatible: m1device.connected && m1device.hasDeviceInfo
+    readonly property bool needsM1:  updateScope !== "esp"
+    readonly property bool needsEsp: updateScope !== "m1"
     readonly property bool m1Ready:  m1Release !== null && pickM1(m1Release) !== null
-    readonly property bool espReady: !espTracked || (espRelease !== null && pickEsp(espRelease) !== null)
-    readonly property bool canUpdate: compatible && !busy && m1Ready && espReady
+    readonly property bool espReady: espTracked && espRelease !== null && pickEsp(espRelease) !== null
+    readonly property bool canUpdate: compatible && !busy
+                                     && (!needsM1 || m1Ready)
+                                     && (!needsEsp || espReady)
 
     function basename(p) { var a = p.split(/[/\\]/); return a[a.length - 1] }
 
@@ -114,20 +121,19 @@ ScrollView {
 
     function startUpdate() {
         if (!view.canUpdate) return
-        var espAsset = view.espTracked ? pickEsp(view.espRelease) : null
-        var m1Asset  = pickM1(view.m1Release)
-        if (!m1Asset) { errorDialog.msg = "No M1 firmware asset found in the latest release."; errorDialog.open(); return }
-        if (view.espTracked && !espAsset) { errorDialog.msg = "No ESP firmware asset found in the latest release."; errorDialog.open(); return }
+        var espAsset = view.needsEsp ? pickEsp(view.espRelease) : null
+        var m1Asset  = view.needsM1 ? pickM1(view.m1Release) : null
+        if (view.needsM1 && !m1Asset) { errorDialog.msg = "No M1 firmware asset found in the latest release."; errorDialog.open(); return }
+        if (view.needsEsp && !espAsset) { errorDialog.msg = "No ESP firmware asset found in the latest release."; errorDialog.open(); return }
 
         view.busy = true; view.stalled = false; view.lastPct = -1; view.pct = 0
         view.updateInFlight(true)
 
-        if (view.espTracked) {
+        if (view.needsEsp) {
             view.phase = "dlEsp"
             view.statusMsg = "Downloading the latest ESP32 firmware…"
             esp32Checker.downloadAsset(espAsset.downloadUrl, espAsset.name)
         } else {
-            // No ESP source configured — M1 only.
             view.phase = "dlM1"
             view.statusMsg = "Downloading the latest M1 firmware…"
             githubChecker.downloadAsset(m1Asset.downloadUrl, m1Asset.name)
@@ -189,6 +195,13 @@ ScrollView {
         function onEspUpdateProgress(p) { if (view.phase === "flashEsp") view.pct = p }
         function onEspUpdateComplete() {
             if (view.phase !== "flashEsp") return
+            if (!view.needsM1) {
+                view.phase = "done"; view.busy = false
+                view.updateInFlight(false)
+                view.statusMsg = "ESP32 firmware flashed successfully."
+                doneDialog.open()
+                return
+            }
             // ESP done → download + flash the M1.
             var m1Asset = view.pickM1(view.m1Release)
             if (!m1Asset) { view.fail("No M1 firmware asset found."); return }
@@ -207,7 +220,9 @@ ScrollView {
             // in-flight flag first so the post-swap reboot doesn't bounce us back.
             view.phase = "done"; view.busy = false
             view.updateInFlight(false)
-            view.statusMsg = "Both firmwares flashed. Swapping banks and rebooting into the new build…"
+            view.statusMsg = view.needsEsp
+                           ? "Both firmwares flashed. Swapping banks and rebooting into the new build…"
+                           : "M1 firmware flashed. Swapping banks and rebooting into the new build…"
             doneDialog.open()
         }
         function onFwUpdateError(msg) {
@@ -232,20 +247,36 @@ ScrollView {
 
     // ===================== UI =====================
     ColumnLayout {
-        width: view.width
-        spacing: 16
+        anchors.fill: parent
+        spacing: 0
 
-        // ── Chip selector (M1 | ESP32 | Update All) ──
+        // ── Fixed update-path selector ──
         RowLayout {
+            Layout.fillWidth: true
             Layout.topMargin: 20
             Layout.leftMargin: 24
             Layout.rightMargin: 24
             spacing: 8
-            Label { text: "Update:"; font.pixelSize: 13; color: Material.hintTextColor }
-            Button { text: "Update All";     highlighted: true; onClicked: { /* already here */ } }
-            Button { text: "M1 Firmware";    onClicked: view.requestChip("m1") }
+            Label { text: "Automatic update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "Update All"; highlighted: true; onClicked: { /* already here */ } }
+            Item { Layout.preferredWidth: 20 }
+            Label { text: "Manual update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "M1 Firmware"; onClicked: view.requestChip("m1") }
             Button { text: "ESP32 Firmware"; onClicked: view.requestChip("esp") }
+            Item { Layout.fillWidth: true }
         }
+
+        // Only the update details scroll. The update-path selector above stays
+        // available exactly like the two manual firmware panes.
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentWidth: availableWidth
+            clip: true
+
+            ColumnLayout {
+                width: view.width
+                spacing: 16
 
         Label {
             text: "One-Click Update"
@@ -254,9 +285,8 @@ ScrollView {
             Layout.topMargin: 8; Layout.leftMargin: 24
         }
         Label {
-            text: "Bring both chips up to the latest C3 firmware in one step: download the newest " +
-                  "ESP32 and M1 builds, flash the ESP32, flash the M1 to the spare bank, then reboot " +
-                  "into the new build."
+            text: "Download the latest C3 firmware automatically. Choose whether to update both chips " +
+                  "or just one; M1 firmware is always written to the spare bank before it is activated."
             wrapMode: Text.WordWrap
             Layout.fillWidth: true; Layout.topMargin: 8; Layout.leftMargin: 24; Layout.rightMargin: 24
             color: Material.foreground; font.pixelSize: 15
@@ -320,27 +350,55 @@ ScrollView {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: Material.dividerColor }
 
+                Label { text: "Update target"; font.bold: true; font.pixelSize: 14 }
+                ButtonGroup { id: automaticTargetGroup }
+                RadioButton {
+                    text: "M1 Firmware + ESP32 Firmware"
+                    checked: true
+                    ButtonGroup.group: automaticTargetGroup
+                    onToggled: if (checked) view.updateScope = "both"
+                }
+                RadioButton {
+                    text: "M1 Firmware Only"
+                    ButtonGroup.group: automaticTargetGroup
+                    onToggled: if (checked) view.updateScope = "m1"
+                }
+                RadioButton {
+                    text: "ESP32 Firmware Only"
+                    enabled: view.espTracked
+                    ButtonGroup.group: automaticTargetGroup
+                    onToggled: if (checked) view.updateScope = "esp"
+                }
+                Label {
+                    visible: !view.espTracked
+                    text: "Set an ESP32 firmware repository in Settings to enable ESP32 automatic updates."
+                    font.pixelSize: 12; color: "#FF9800"; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                }
+
                 RowLayout {
                     spacing: 12
                     Button {
-                        text: view.busy ? "Updating…" : "Update everything to latest C3"
+                        text: view.busy ? "Updating…"
+                              : view.updateScope === "both" ? "Update M1 + ESP32"
+                              : view.updateScope === "m1" ? "Update M1 Firmware"
+                              : "Update ESP32 Firmware"
                         highlighted: true
                         enabled: view.canUpdate
                         onClicked: confirmDialog.open()
                     }
                     Button {
-                        text: "Re-check"
-                        flat: true
+                        text: "Check for Update"
                         enabled: !view.busy
                         onClicked: view.refresh()
                     }
                 }
                 Label {
-                    text: view.espTracked
+                    text: view.updateScope === "both"
                           ? "Flashes the ESP32, then the M1 to the spare bank, then reboots into it. Your " +
                             "current firmware stays intact until the reboot."
-                          : "No ESP repo is set in Settings, so only the M1 will be updated. Set an ESP repo " +
-                            "to update both."
+                          : view.updateScope === "m1"
+                            ? "Downloads and writes the M1 firmware to its spare bank, then reboots into it."
+                            : "Downloads and flashes only the ESP32 factory image. The M1 bank is unchanged."
                     font.pixelSize: 12; color: Material.hintTextColor
                     wrapMode: Text.WordWrap; Layout.fillWidth: true
                 }
@@ -531,6 +589,8 @@ ScrollView {
         }
 
         Item { Layout.preferredHeight: 20 }
+            }
+        }
     }
 
     // ===================== Dialogs =====================
@@ -553,27 +613,37 @@ ScrollView {
         standardButtons: Dialog.Ok | Dialog.Cancel
         Label {
             width: 440; wrapMode: Text.WordWrap
-            text: view.espTracked
+            text: view.updateScope === "both"
                   ? "This will download and flash the latest ESP32 firmware, then the latest M1 firmware " +
                     "to the spare bank, then reboot into it. Continue?"
-                  : "No ESP repo is set, so this will download and flash the latest M1 firmware to the spare " +
-                    "bank, then reboot into it. Continue?"
+                  : view.updateScope === "m1"
+                    ? "This will download and flash the latest M1 firmware to the spare bank, then reboot " +
+                      "into it. Continue?"
+                    : "This will download and flash only the latest ESP32 firmware. The M1 firmware and " +
+                      "its active bank will not be changed. Continue?"
         }
         onAccepted: view.startUpdate()
     }
 
     Dialog {
         id: doneDialog
-        title: "Update Complete"
+        title: view.updateScope === "esp" ? "ESP32 Update Complete" : "Update Complete"
         anchors.centerIn: Overlay.overlay
         modal: true
         closePolicy: Popup.NoAutoClose
         standardButtons: Dialog.Ok
         Label {
             width: 440; wrapMode: Text.WordWrap
-            text: "Both firmwares are flashed. Click OK to swap to the new M1 build and reboot into it."
+            text: view.updateScope === "both"
+                  ? "Both firmwares are flashed. Click OK to swap to the new M1 build and reboot into it."
+                  : view.updateScope === "m1"
+                    ? "M1 firmware is flashed. Click OK to swap to the new build and reboot into it."
+                    : "ESP32 firmware is flashed. The M1 firmware was not changed."
         }
-        onAccepted: { view.phase = ""; view.statusMsg = ""; m1device.swapBanks() }
+        onAccepted: {
+            view.phase = ""; view.statusMsg = ""
+            if (view.updateScope !== "esp") m1device.swapBanks()
+        }
     }
 
     Dialog {

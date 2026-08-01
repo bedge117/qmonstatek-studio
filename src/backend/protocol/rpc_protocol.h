@@ -66,6 +66,7 @@ constexpr uint8_t CMD_SD_UNMOUNT       = 0x3B;
 constexpr uint8_t CMD_SD_MOUNT         = 0x3C;
 constexpr uint8_t CMD_FILE_RENAME      = 0x3D;  // payload: old '\0' new — rename or move
 constexpr uint8_t CMD_FILE_DELETE_TREE = 0x3E;  // payload: path — recursive delete
+constexpr uint8_t CMD_APP_LIST         = 0x3F;  // list installed .m1app: resp [count] then per app [nl][name][fl][file][cl][cat]
 
 /* ──────────── Firmware Commands (0x40–0x4F) ──────────── */
 constexpr uint8_t CMD_FW_INFO          = 0x40;

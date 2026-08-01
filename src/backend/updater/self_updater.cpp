@@ -33,6 +33,16 @@ QString SelfUpdater::tempDir() const
     return QDir::tempPath();
 }
 
+QString SelfUpdater::readLocalText(const QString &path) const
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "readLocalText: cannot open" << path << f.errorString();
+        return QString();
+    }
+    return QString::fromUtf8(f.readAll());
+}
+
 QString SelfUpdater::bundledFirmwareName() const
 {
     return QFile::exists(QString::fromLatin1(kBundledFwResource))

@@ -386,7 +386,8 @@ Item {
                                 { key: "black",  col: "#202124",  label: "Black" },
                                 { key: "clear",  col: "#80CBD2DC", label: "Clear" },
                                 { key: "orange", col: "#F57C00",  label: "Orange" },
-                                { key: "green",  col: "#43A047",  label: "Green" }
+                                { key: "green",  col: "#43A047",  label: "Green" },
+                                { key: "red",    col: "#D32F2F",  label: "Red" }
                             ]
                             delegate: Rectangle {
                                 width: 26; height: 26; radius: 13

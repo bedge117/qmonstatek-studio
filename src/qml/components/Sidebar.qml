@@ -5,7 +5,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: sidebar
-    Layout.preferredWidth: 190
+    // Leave enough room for every navigation label at the default font size.
+    Layout.preferredWidth: 224
 
     // Is the app in dark mode? Drives theme-correct shades below.
     readonly property bool dark: Material.theme === Material.Dark
@@ -70,7 +71,8 @@ Rectangle {
         // contentStack index 1 (unlinked) so it's trivially restorable.
         { name: "fileManager",    label: "File Manager",    icon: "📁", section: "",         requires: "compatible" },
         { name: "appCatalog",     label: "App Catalog",     icon: "🧩", section: "Modular",  requires: "compatible" },
-        { name: "firmwareUpdate", label: "Automatic Updates", icon: "⬆", section: "Firmware", requires: "compatible" },
+        { name: "menuCustomize",  label: "Menu Layout",     icon: "☰",  section: "",         requires: "compatible" },
+        { name: "firmwareUpdate", label: "Firmware Updates", icon: "⬆", section: "Firmware", requires: "compatible" },
         { name: "dualBoot",       label: "Dual Boot",    icon: "🔄", section: "",         requires: "compatible" },
         { name: "factoryRestore", label: "Factory Restore", icon: "🏭", section: "",      requires: "compatible" },
         { name: "dfuFlash",      label: "DFU Flash",        icon: "⚡", section: "Recovery", requires: "recovery" },
@@ -113,7 +115,7 @@ Rectangle {
             // Monstatek "M" mark
             Rectangle {
                 width: 26; height: 26; radius: 13
-                color: "#D6336C"
+                color: "#A10F22"
                 Canvas {
                     anchors.fill: parent
                     onPaint: {
@@ -131,12 +133,23 @@ Rectangle {
                     }
                 }
             }
-            Label {
-                text: "qMonstatek"
-                font.pixelSize: 17
-                font.bold: true
-                color: Material.accent
+            ColumnLayout {
                 Layout.fillWidth: true
+                spacing: -1
+                Label {
+                    text: "qMonstatek"
+                    font.pixelSize: 17
+                    font.bold: true
+                    color: Material.accent
+                }
+                Label {
+                    text: "Studio"
+                    font.pixelSize: 10
+                    font.bold: true
+                    font.letterSpacing: 1.2
+                    color: Material.hintTextColor
+                    Layout.leftMargin: 10
+                }
             }
         }
 

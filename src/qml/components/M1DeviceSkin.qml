@@ -29,14 +29,15 @@ Item {
     // bank, SD + a phone-style battery corner) instead of the live mirror.
     property bool infoMode: false
 
-    // ── Case colour (white/black/clear/orange/green) ──
+    // ── Case colour (white/black/clear/orange/green/red) ──
     property string caseTheme: "white"
     readonly property var _cases: ({
         "white":  { top: "#FCFCFD",   bot: "#DCDEE4",   brd: "#C2C5CC", ring: "#FFFFFF", ringOp: 0.55 },
         "black":  { top: "#3B3C42",   bot: "#141518",   brd: "#000000", ring: "#7A7B82", ringOp: 0.35 },
         "clear":  { top: "#96E9EDF5", bot: "#5AC0C6D4", brd: "#C0FFFFFF", ring: "#FFFFFF", ringOp: 0.40 },
         "orange": { top: "#FFB74D",   bot: "#EF6C00",   brd: "#B85200", ring: "#FFE0B2", ringOp: 0.45 },
-        "green":  { top: "#7FC983",   bot: "#2E7D32",   brd: "#5A1A1F", ring: "#C8E6C9", ringOp: 0.45 }
+        "green":  { top: "#7FC983",   bot: "#2E7D32",   brd: "#1B5E20", ring: "#C8E6C9", ringOp: 0.45 },
+        "red":    { top: "#EF5350",   bot: "#B71C1C",   brd: "#7F0000", ring: "#FFCDD2", ringOp: 0.45 }
     })
     readonly property var _c: _cases[caseTheme] !== undefined ? _cases[caseTheme] : _cases["white"]
 
@@ -110,24 +111,12 @@ Item {
             height: 182
             readonly property color lcd: "#5BE585"
 
-            // top-left tag
-            Label {
-                anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 8
-                text: "M1"
-                color: "#5BE585"; opacity: 0.75
-                font.pixelSize: 12; font.family: "Courier New"; font.bold: true
-            }
-
-            // phone-style battery corner (top-right)
+            // The physical M1 shows battery status first in the upper-left.
+            // Keep the order identical here: battery icon, percentage, charging.
             Row {
-                anchors.top: parent.top; anchors.right: parent.right
-                anchors.topMargin: 7; anchors.rightMargin: 6
+                anchors.top: parent.top; anchors.left: parent.left
+                anchors.topMargin: 7; anchors.leftMargin: 6
                 spacing: 4
-                Label {
-                    text: "⚡"; font.pixelSize: 12; color: "#5BE585"
-                    visible: m1device.batteryCharging || m1device.chargeState > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                }
                 Item {
                     width: 25; height: 13; anchors.verticalCenter: parent.verticalCenter
                     Rectangle {
@@ -142,7 +131,7 @@ Item {
                             color: m1device.batteryLevel > 20 ? "#5BE585" : "#FF6B6B"
                         }
                     }
-                    Rectangle {   // nub
+                    Rectangle {
                         anchors.left: battBody.right; anchors.verticalCenter: parent.verticalCenter
                         width: 2.5; height: 6; radius: 1; color: "#5BE585"
                     }
@@ -152,11 +141,58 @@ Item {
                     font.pixelSize: 13; font.family: "Courier New"
                     anchors.verticalCenter: parent.verticalCenter
                 }
+                Label {
+                    text: "⚡"; font.pixelSize: 12; color: "#5BE585"
+                    visible: m1device.batteryCharging || m1device.chargeState > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            // M1 tag moves to the battery's former upper-right position.
+            Label {
+                anchors.top: parent.top; anchors.right: parent.right
+                anchors.topMargin: 8; anchors.rightMargin: 8
+                text: "M1"
+                color: "#5BE585"; opacity: 0.75
+                font.pixelSize: 12; font.family: "Courier New"; font.bold: true
+            }
+
+            // Menu/splash-style M mark beside the status text. This fills the
+            // otherwise empty left side of the info screen without changing data.
+            Row {
+                anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 28
+                spacing: 4
+                Canvas {
+                    id: lcdMark
+                    width: 34; height: 34
+                    property color markColor: parent.parent.lcd
+                    onMarkColorChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = markColor
+                        var w = width, h = height
+                        ctx.beginPath()
+                        ctx.moveTo(w*0.14, h*0.72); ctx.lineTo(w*0.32, h*0.26)
+                        ctx.lineTo(w*0.50, h*0.55); ctx.lineTo(w*0.68, h*0.26)
+                        ctx.lineTo(w*0.86, h*0.72); ctx.lineTo(w*0.70, h*0.72)
+                        ctx.lineTo(w*0.57, h*0.49); ctx.lineTo(w*0.50, h*0.61)
+                        ctx.lineTo(w*0.43, h*0.49); ctx.lineTo(w*0.30, h*0.72)
+                        ctx.closePath(); ctx.fill()
+                    }
+                }
+                Label {
+                    text: "M1"; color: parent.parent.lcd
+                    font.pixelSize: 17; font.bold: true; font.family: "Courier New"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
 
             // centre status — sized to fill the screen
             Column {
                 anchors.centerIn: parent
+                anchors.horizontalCenterOffset: 28
                 width: parent.width - 24
                 spacing: 12
                 Label {
@@ -279,7 +315,7 @@ Item {
     // ── Monstatek logo (top-right) ──
     Rectangle {
         x: 656; y: 44; width: 48; height: 48; radius: 24
-        color: "#D6336C"
+        color: "#A10F22"
         Label {
             anchors.centerIn: parent
             text: "♨"        // stylised placeholder mark

@@ -330,7 +330,7 @@ ApplicationWindow {
                                       "dfuFlash", "swdRecovery", "debugTerminal",
                                       "settings", "power", "about",
                                       "welcome", "incompatible", "factoryRestore",
-                                      "updateAll", "appCatalog"]
+                                      "updateAll", "appCatalog", "menuCustomize"]
     // True while a one-click Update All is mid-flash, so a reboot mid-process
     // returns to that tab when the device reconnects.
     property bool updateAllActive: false
@@ -363,21 +363,28 @@ ApplicationWindow {
             id: sidebar
             Layout.fillHeight: true
             onNavigated: function(viewName) {
+                // Firmware Updates is one sidebar destination with three panes.
+                // Its normal entry point is the complete M1 + ESP Update All flow;
+                // the individual M1/ESP panes remain available as chip selectors.
+                var targetView = (viewName === "firmwareUpdate") ? "updateAll" : viewName
                 // Remember the screen we're leaving so the M1 Back button can
                 // return to it — but never record the recovery screens.
                 var oldIdx = contentStack.currentIndex
                 var oldName = (oldIdx >= 0 && oldIdx < root.viewNames.length) ? root.viewNames[oldIdx] : ""
-                if (oldName && oldName !== viewName && oldName !== "dfuFlash" && oldName !== "swdRecovery")
+                if (oldName && oldName !== targetView && oldName !== "dfuFlash" && oldName !== "swdRecovery")
                     root.prevViewName = oldName
                 // Stop the screen stream when leaving a stream-capable view (Device
                 // Info = 0, Screen Mirror = 1) for a non-stream view, so a stream is
                 // never left running in the background. Switching between 0 and 1 keeps it.
                 var oldStreamable = (contentStack.currentIndex === 0 || contentStack.currentIndex === 1)
-                var newStreamable = (viewIndex(viewName) === 0 || viewIndex(viewName) === 1)
+                var newStreamable = (viewIndex(targetView) === 0 || viewIndex(targetView) === 1)
                 if (oldStreamable && !newStreamable && m1device.screenStreaming)
                     m1device.stopScreenStream()
-                contentStack.currentIndex = viewIndex(viewName)
-                refreshView(viewName)
+                contentStack.currentIndex = viewIndex(targetView)
+                if (targetView === "updateAll")
+                    updateAllView.refresh()
+                else
+                    refreshView(targetView)
             }
         }
 
@@ -486,6 +493,7 @@ ApplicationWindow {
             }
 
             AppCatalogView     { id: appCatalogView }      // 16
+            MenuCustomizeView  { id: menuCustomizeView }   // 17
         }
     }
 
@@ -577,6 +585,7 @@ ApplicationWindow {
             case "factoryRestore":  return 14
             case "updateAll":       return 15
             case "appCatalog":      return 16
+            case "menuCustomize":   return 17
             default:                return 0
         }
     }

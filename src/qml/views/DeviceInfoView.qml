@@ -129,16 +129,22 @@ ScrollView {
                 Layout.maximumWidth: 360
                 Layout.alignment: Qt.AlignHCenter
             }
-            // Mobile session: this M1 is also connected to the phone app over WiFi.
-            // Informational only — thanks to per-transport response routing the USB
-            // link works normally alongside it.
+            // A freshly-confirmed transport bit comes from the ESP through the M1.
+            // Show the actual mobile-app transport, not a generic relay boolean.
             Label {
-                // Only when THIS desktop is on USB — otherwise the desktop itself
-                // is the WiFi/TCP client, so link_active just describes our own
-                // connection, not a separate mobile app.
-                visible: m1device.connected && m1device.mobileLinkActive
+                visible: m1device.connected && m1device.mobileWifiActive
                          && m1device.connectionType === "USB"
-                text: "📱  Also connected to the mobile app over WiFi"
+                text: "📱  Mobile app connected over Wi-Fi"
+                font.pixelSize: 11
+                color: "#3FB86F"
+                horizontalAlignment: Text.AlignHCenter
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 2
+            }
+            Label {
+                visible: m1device.connected && m1device.mobileBluetoothActive
+                         && m1device.connectionType === "USB"
+                text: "📱  Mobile app connected over Bluetooth Direct"
                 font.pixelSize: 11
                 color: "#3FB86F"
                 horizontalAlignment: Text.AlignHCenter

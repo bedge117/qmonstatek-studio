@@ -27,9 +27,8 @@ Item {
     // "Update written" dialog opens so the new bank's CRC is checked before a swap.
     property var fwInfo: null
 
-    // Which firmware source the user picked — mutually exclusive so only one
-    // Step-2 action is ever shown: "" (none) / "file" (Browse this PC) /
-    // "release" (Check for updates). Choosing one clears the other.
+    // Manual M1 updates deliberately use a locally selected file only. Online
+    // release selection belongs to the automatic Update All tab.
     property string srcMode: ""
 
     // Unified Firmware Update page: switch to the other chip's pane, and run the
@@ -37,10 +36,10 @@ Item {
     signal requestChip(string which)
     signal requestCheck()
 
-    // Entered when a check-for-updates runs (from this pane or main.qml's unified
-    // check): drop any browsed file so only the release path shows.
+    // Kept as a harmless compatibility hook for the app-wide update checker. It
+    // must never switch this manual pane into an online flash workflow.
     function enterReleaseMode() {
-        view.srcMode = "release"
+        view.srcMode = ""
         view.releaseInfo = null
         view.selectedFilePath = ""
         view.selectedFileName = ""
@@ -146,24 +145,10 @@ Item {
         function onReleaseFound(info) {
             view.releaseInfo = info
         }
-        function onNoUpdateAvailable(message) {
-            // Here the check uses the real device version, so this can mean
-            // "already up to date" (good) OR the repo has no releases.
-            if (message.indexOf("No releases") === 0) {
-                ghStatusLabel.text = "No release found on " + githubChecker.repoUrl +
-                    ". Download the .bin from its Releases page, then use 'Browse this PC'."
-                ghStatusLabel.color = "#E0A030"
-            } else {
-                ghStatusLabel.text = message
-                ghStatusLabel.color = "#3FB86F"
-            }
-            ghStatusLabel.visible = true
-        }
-        function onCheckError(message) {
-            ghStatusLabel.text = "GitHub error: " + message
-            ghStatusLabel.color = "#F44336"
-            ghStatusLabel.visible = true
-        }
+        // Update All owns online release results. This manual pane intentionally
+        // accepts a locally selected .bin only and must not show GitHub state.
+        function onNoUpdateAvailable(message) { }
+        function onCheckError(message) { }
         function onDownloadProgress(percent) {
             view.downloadPercent = percent
         }
@@ -578,7 +563,7 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ── Chip selector — LOCKED to the top (this one page covers M1 + ESP32) ──
+        // ── Automatic vs manual update paths — locked to the top ──
         RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 20
@@ -586,21 +571,13 @@ Item {
             Layout.rightMargin: 24
             Layout.bottomMargin: 8
             spacing: 8
-
-            Label { text: "Update:"; font.pixelSize: 13; color: Material.hintTextColor }
-            Button {
-                text: "Update All"
-                onClicked: view.requestChip("all")
-            }
-            Button {
-                text: "M1 Firmware"
-                highlighted: true            // active pane
-                onClicked: { /* already here */ }
-            }
-            Button {
-                text: "ESP32 Firmware"
-                onClicked: view.requestChip("esp")
-            }
+            Label { text: "Automatic update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "Update All"; onClicked: view.requestChip("all") }
+            Item { Layout.preferredWidth: 20 }
+            Label { text: "Manual update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "M1 Firmware"; highlighted: true; onClicked: { /* already here */ } }
+            Button { text: "ESP32 Firmware"; onClicked: view.requestChip("esp") }
+            Item { Layout.fillWidth: true }
         }
 
         // ── Scrolling middle ──
@@ -718,36 +695,9 @@ Item {
                         }
                     }
 
-                    RowLayout {
-                        spacing: 12
-                        Button {
-                            text: (githubChecker.checking || esp32Checker.checking) ? "Checking…" : "Check for updates"
-                            enabled: !githubChecker.checking && !esp32Checker.checking && !view.downloading && !view.flashing
-                            onClicked: {
-                                view.enterReleaseMode()
-                                ghStatusLabel.visible = false
-                                ghStatusLabel.color = Material.hintTextColor
-                                view.requestCheck()
-                            }
-                        }
-                        Label {
-                            text: "Checks both chips against " + githubChecker.repoUrl +
-                                  " and jumps to whichever needs an update. Choose a different repo in Settings."
-                            font.pixelSize: 13
-                            color: Material.hintTextColor
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                    }
-
-                    Label {
-                        id: ghStatusLabel
-                        visible: false
-                        font.pixelSize: 13
-                        color: Material.hintTextColor
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
+                    // The shared release checker still reports through this label;
+                    // keep it non-visual because this is intentionally manual-only.
+                    Label { id: ghStatusLabel; visible: false }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -759,7 +709,7 @@ Item {
                     // Nothing chosen yet — a single hint, no competing actions.
                     Label {
                         visible: view.srcMode === ""
-                        text: "No firmware chosen yet — Browse this PC or Check for updates above."
+                        text: "No firmware chosen yet — browse this PC to select a firmware .bin."
                         color: Material.hintTextColor
                         font.pixelSize: 14
                         wrapMode: Text.WordWrap
@@ -786,6 +736,7 @@ Item {
                     // Step 2 — flash it
                     Label {
                         text: "2.  Flash to the M1"
+                        visible: view.srcMode === "file"
                         font.bold: true
                         font.pixelSize: 15
                         Layout.topMargin: 4
@@ -793,7 +744,7 @@ Item {
 
                     // ── RELEASE source: latest-release summary (after "Check for updates") ──
                     RowLayout {
-                        visible: view.srcMode === "release" && view.releaseInfo !== null
+                        visible: false   // automated releases live on Update All
                         spacing: 16
 
                         Label {
@@ -834,7 +785,7 @@ Item {
                         // RELEASE source → download the latest and flash it
                         Button {
                             text: view.downloading ? "Downloading…" : "Download and Flash Latest"
-                            visible: view.srcMode === "release" && view.releaseInfo !== null
+                            visible: false
                             enabled: !view.downloading && !view.flashing && m1device.connected
                             onClicked: {
                                 var asset = view.pickFirmwareAsset()
@@ -851,7 +802,7 @@ Item {
                             text: "Save a copy…"
                             flat: true
                             font.pixelSize: 12
-                            visible: view.srcMode === "release" && view.downloadedFilePath.length > 0 && !view.downloading
+                            visible: false
                             onClicked: {
                                 var f = uiSettings.dialogFolder("firmwareSave")
                                 if (f != "") saveDialog.currentFolder = f

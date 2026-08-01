@@ -16,22 +16,18 @@ Item {
     // detected on the shared lines. Injected from main.qml (same check everywhere).
     property bool espBrainRunning: false
 
-    // Which firmware source the user picked — mutually exclusive so only one
-    // Step-2 action is ever shown: "" (none) / "file" (Browse this PC) /
-    // "release" (Download latest). Choosing one clears the other.
+    // The individual ESP tab is intentionally manual-only. Online releases are
+    // selected and flashed from the automatic Update All tab.
     property string srcMode: ""
 
-    // Entered when a download-latest / unified check runs: drop any browsed local
-    // file so only the release path shows.
+    // Compatibility hook for the shared checker. Do not replace a local manual
+    // selection with an online release workflow.
     function enterReleaseMode() {
-        view.srcMode = "release"
-        view.selectedFilePath = ""
-        view.selectedFileName = ""
-        view.flashFilePath = ""
-        view.flashFileName = ""
+        // Deliberately empty.
     }
 
     property int flashAddr: 0x00000
+    readonly property bool factoryImage: flashAddr === 0x00000
     property bool updating: false
     property int updatePercent: 0
     property string espPhase: ""
@@ -68,8 +64,12 @@ Item {
     property string selectedFilePath: ""
     property string selectedFileName: ""
 
-    // Size-mismatch warning (live sanity check)
-    property string sizeWarning: ""
+    // Local, zero-device-I/O image inspection.  It reads the ESP header and
+    // partition-table marker as soon as a file is selected, then chooses the
+    // safe target automatically.  The backend repeats this before transfer.
+    property var imageInspection: ({ "type": "unknown", "valid": false,
+                                      "recommendedFlashAddr": -1, "detail": "" })
+    property string imageNotice: ""
 
     // The firmware that the single "Flash ESP32" button will write (set by
     // whichever source flow ran last — download, rollback, or browse).
@@ -79,6 +79,57 @@ Item {
     function basename(p) {
         var parts = p.split(/[/\\]/)
         return parts[parts.length - 1]
+    }
+
+    function setFlashAddress(address) {
+        view.flashAddr = address
+        imageTypeSelector.currentIndex = address === 0x00000 ? 0 : 1
+    }
+
+    function inspectSelectedImage(alignTarget) {
+        if (view.flashFilePath.length === 0) {
+            view.imageInspection = ({ "type": "unknown", "valid": false,
+                                       "recommendedFlashAddr": -1, "detail": "" })
+            view.imageNotice = ""
+            return view.imageInspection
+        }
+
+        var result = m1device.inspectEspImage(view.flashFilePath)
+        view.imageInspection = result
+
+        var suggested = result.recommendedFlashAddr
+        if (suggested >= 0 && alignTarget && !forceFlashCheck.checked) {
+            if (view.flashAddr !== suggested) {
+                view.setFlashAddress(suggested)
+                view.imageNotice = result.detail + " Flash address was set automatically."
+            } else {
+                view.imageNotice = result.detail
+            }
+        } else if (suggested >= 0 && view.flashAddr !== suggested) {
+            view.imageNotice = "Warning: " + result.detail +
+                               " Force flash is allowing the selected, incompatible address."
+        } else {
+            view.imageNotice = result.detail
+        }
+        return result
+    }
+
+    function preflightFlash() {
+        var result = view.inspectSelectedImage(false)
+        if (forceFlashCheck.checked)
+            return true
+
+        if (!result.valid) {
+            view.imageNotice = "Flash blocked: " + result.detail
+            return false
+        }
+
+        if (result.recommendedFlashAddr !== view.flashAddr) {
+            view.setFlashAddress(result.recommendedFlashAddr)
+            view.imageNotice = result.detail + " Flash address was corrected; review it, then press Flash ESP32."
+            return false
+        }
+        return true
     }
 
     // Pick the ESP firmware .bin from a release's assets: prefer a factory image,
@@ -124,6 +175,20 @@ Item {
             espStatusLabel.visible = true
             espDoneDialog.open()
         }
+        function onEspUpdatePreflightError(message, suggestedFlashAddr) {
+            if (!view.updating) return
+            view.updating = false
+            view.espPhase = ""
+            if (!forceFlashCheck.checked && suggestedFlashAddr >= 0)
+                view.setFlashAddress(suggestedFlashAddr)
+            view.inspectSelectedImage(false)
+            view.imageNotice = "Flash blocked before transfer: " + message
+            espStatusLabel.text = view.imageNotice
+            espStatusLabel.color = "#FF9800"
+            espStatusLabel.visible = true
+            espPreflightDialog.detail = message
+            espPreflightDialog.open()
+        }
         function onEspUpdateError(message) {
             if (!view.updating) return
             view.updating = false
@@ -142,22 +207,10 @@ Item {
         function onReleaseFound(info) {
             view.releaseInfo = info
         }
-        function onNoUpdateAvailable(message) {
-            if (message.indexOf("No releases") === 0) {
-                ghStatusLabel.text = "No release found on " + esp32Checker.repoUrl +
-                    ". Download the .bin from its Releases page, then use 'Browse this PC'."
-                ghStatusLabel.color = "#E0A030"
-            } else {
-                ghStatusLabel.text = message
-                ghStatusLabel.color = "#3FB86F"
-            }
-            ghStatusLabel.visible = true
-        }
-        function onCheckError(message) {
-            ghStatusLabel.text = "GitHub error: " + message
-            ghStatusLabel.color = "#F44336"
-            ghStatusLabel.visible = true
-        }
+        // Update All owns online release results. This manual pane intentionally
+        // accepts a locally selected .bin only and must not show GitHub state.
+        function onNoUpdateAvailable(message) { }
+        function onCheckError(message) { }
         function onDownloadProgress(percent) {
             view.downloadPercent = percent
         }
@@ -183,21 +236,9 @@ Item {
             if (view.releaseInfo)
                 view.downloadedVersion = view.releaseInfo.version || ""
 
-            // Auto-select flash offset based on filename. Factory (full flash at
-            // 0x0) is the safe default; only pick app-only when the name clearly
-            // marks it as an app image (e.g. app_m1-esp32-brain.bin). Full factory
-            // images (bootloader + partitions + app) always flash at 0x0.
-            var isApp = nameLower.indexOf("app_") >= 0 ||
-                        nameLower.indexOf("app-") >= 0 ||
-                        nameLower.indexOf("-app") >= 0 ||
-                        nameLower.indexOf("app-only") >= 0
-            if (isApp && nameLower.indexOf("factory") < 0) {
-                appRadio.checked = true
-                view.flashAddr = 0x60000
-            } else {
-                factoryRadio.checked = true
-                view.flashAddr = 0x00000
-            }
+            // Never infer a flashing address from the filename. Inspect the
+            // actual ESP header/partition table and select the safe offset.
+            view.inspectSelectedImage(true)
 
             // Auto-verify against stored .md5 if available
             if (view.md5FilePath.length > 0)
@@ -205,40 +246,17 @@ Item {
             else
                 view.md5Status = ""
 
-            view.checkSizeWarning()
-
             // "Download and Flash Latest": the binary is here — go straight to the
             // flash confirm (only if the M1 is connected to flash it).
             if (view.flashAfterDownload) {
                 view.flashAfterDownload = false
-                if (m1device.connected && view.md5Status !== "mismatch")
+                if (m1device.connected && view.md5Status !== "mismatch" && view.preflightFlash())
                     confirmDialog.open()
             }
         }
         function onDownloadError(message) {
             view.downloading = false
             view.flashAfterDownload = false
-        }
-    }
-
-    function checkSizeWarning() {
-        var path = view.downloadedFilePath.length > 0
-                   ? view.downloadedFilePath
-                   : view.selectedFilePath
-        if (path.length === 0) { view.sizeWarning = ""; return }
-
-        var size = esp32Checker.fileSize(path)
-        if (size <= 0) { view.sizeWarning = ""; return }
-
-        var kb = Math.round(size / 1024)
-        // Factory images vary widely (~1 MB trimmed to 4 MB padded), so size is
-        // NOT a reliable factory test — the backend validates structure instead.
-        // Only flag the one clear size tell: an app-only image that's too big.
-        if (appRadio.checked && size >= 4000 * 1024) {
-            view.sizeWarning = "This file is " + kb + " KB — too large for app-only. " +
-                               "It may be a factory image (flash at 0x00000)."
-        } else {
-            view.sizeWarning = ""
         }
     }
 
@@ -510,6 +528,14 @@ Item {
                       "newly-flashed ESP32."
                 font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.preferredWidth: 460
             }
+            Button {
+                text: "Reboot M1 Now"
+                highlighted: true
+                Layout.alignment: Qt.AlignRight
+                Layout.topMargin: 4
+                enabled: m1device.connected
+                onClicked: { m1device.reboot(); espDoneDialog.close() }
+            }
         }
     }
 
@@ -616,21 +642,13 @@ Item {
             Layout.rightMargin: 24
             Layout.bottomMargin: 8
             spacing: 8
-
-            Label { text: "Update:"; font.pixelSize: 13; color: Material.hintTextColor }
-            Button {
-                text: "Update All"
-                onClicked: view.requestChip("all")
-            }
-            Button {
-                text: "M1 Firmware"
-                onClicked: view.requestChip("m1")
-            }
-            Button {
-                text: "ESP32 Firmware"
-                highlighted: true            // active pane
-                onClicked: { /* already here */ }
-            }
+            Label { text: "Automatic update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "Update All"; onClicked: view.requestChip("all") }
+            Item { Layout.preferredWidth: 20 }
+            Label { text: "Manual update:"; font.pixelSize: 13; color: Material.hintTextColor }
+            Button { text: "M1 Firmware"; onClicked: view.requestChip("m1") }
+            Button { text: "ESP32 Firmware"; highlighted: true; onClicked: { /* already here */ } }
+            Item { Layout.fillWidth: true }
         }
 
         // ── Scrolling middle ──
@@ -761,8 +779,7 @@ Item {
                     }
                     Label {
                         text: "Fix it: press Initialize / Refresh above (it auto-inits in a few seconds). " +
-                              "If it stays offline, flash the matching ESP32 firmware below — for C3, use " +
-                              "\"Download latest (SPI brain)\"."
+                              "If it stays offline, flash the matching ESP32 firmware below from a local image."
                         wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 13
                         color: Material.hintTextColor
                     }
@@ -782,27 +799,20 @@ Item {
 
                     Label { text: "Image type"; font.bold: true; font.pixelSize: 16 }
 
-                    ButtonGroup { id: imageTypeGroup }
-
-                    RadioButton {
-                        id: factoryRadio
-                        text: "Factory image  (0x00000)"
-                        font.pixelSize: 14
-                        checked: true
-                        ButtonGroup.group: imageTypeGroup
-                        onCheckedChanged: if (checked) { view.flashAddr = 0x00000; view.checkSizeWarning() }
-                    }
-
-                    RadioButton {
-                        id: appRadio
-                        text: "App-only  (0x60000)"
-                        font.pixelSize: 14
-                        ButtonGroup.group: imageTypeGroup
-                        onCheckedChanged: if (checked) { view.flashAddr = 0x60000; view.checkSizeWarning() }
+                    ComboBox {
+                        id: imageTypeSelector
+                        Layout.fillWidth: true
+                        model: ["Factory image  (0x00000)", "App-only  (0x60000)"]
+                        onActivated: {
+                            view.flashAddr = currentIndex === 0 ? 0x00000 : 0x60000
+                            // A wrong target should be corrected here, before
+                            // the user reaches the Flash ESP32 button.
+                            view.inspectSelectedImage(true)
+                        }
                     }
 
                     Label {
-                        text: factoryRadio.checked
+                        text: view.factoryImage
                               ? "Bootloader + partition table + app. Safe default — use for first-time or recovery flashes."
                               : "Application partition only. Faster, but only if the bootloader/partitions already match."
                         wrapMode: Text.WordWrap
@@ -812,22 +822,31 @@ Item {
                     }
 
                     Label {
-                        visible: view.sizeWarning.length > 0
-                        text: view.sizeWarning
+                        visible: view.imageNotice.length > 0
+                        text: view.imageNotice
                         wrapMode: Text.WordWrap
                         font.pixelSize: 13
                         font.bold: true
-                        color: "#FF9800"
+                        color: view.imageInspection.valid && !view.imageNotice.startsWith("Warning:")
+                               ? "#3FB86F" : "#FF9800"
                         Layout.fillWidth: true
                     }
 
                     CheckBox {
                         id: forceFlashCheck
-                        text: "Force flash — skip image-type checks"
+                        text: "Force flash — skip image-type checks (wrong type/address can make the ESP32 unusable)"
                         font.pixelSize: 13
                         ToolTip.visible: hovered
                         ToolTip.text: "Bypass the factory/app-only validation and flash the file as-is. " +
                                       "Only use this if you're sure the image and address are correct."
+                        onCheckedChanged: {
+                            // Clearing Force returns the picker to its safe,
+                            // detected address immediately.
+                            if (!checked)
+                                view.inspectSelectedImage(true)
+                            else
+                                view.inspectSelectedImage(false)
+                        }
                     }
                 }
             }
@@ -848,68 +867,21 @@ Item {
                     // Step 1 — choose the firmware
                     Label { text: "1.  Choose firmware"; font.bold: true; font.pixelSize: 15 }
 
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 12
-
-                        Button {
-                            text: "Browse this PC…"
-                            enabled: !view.updating
-                            onClicked: {
-                                var f = uiSettings.dialogFolder("espOpen")
-                                if (f != "") espFileDialog.currentFolder = f
-                                espFileDialog.open()
-                            }
-                        }
-
-                        Button {
-                            text: esp32Checker.checking ? "Checking…" : "Check for updates"
-                            enabled: view.espTracked && !esp32Checker.checking && !view.downloading && !view.updating
-                            onClicked: {
-                                // ESP-focused check: fetch the latest release and show it
-                                // here (does NOT route away, unlike the M1 pane's check).
-                                // Works even if the ESP isn't initialized.
-                                view.srcMode = "release"
-                                view.selectedFilePath = ""
-                                view.selectedFileName = ""
-                                view.flashFilePath = ""
-                                view.flashFileName = ""
-                                view.releaseInfo = null
-                                view.downloadedFilePath = ""
-                                view.downloadedFileName = ""
-                                view.downloadedVersion = ""
-                                view.md5FilePath = ""
-                                view.md5FileName = ""
-                                view.md5Status = ""
-                                view.md5Computed = ""
-                                view.md5Expected = ""
-                                ghStatusLabel.visible = false
-                                ghStatusLabel.color = Material.hintTextColor
-                                esp32Checker.checkForUpdates(0, 0, 0, 0, 0)
-                            }
+                    Button {
+                        text: "Browse this PC…"
+                        enabled: !view.updating
+                        onClicked: {
+                            var f = uiSettings.dialogFolder("espOpen")
+                            if (f != "") espFileDialog.currentFolder = f
+                            espFileDialog.open()
                         }
                     }
 
                     Label {
-                        visible: view.espTracked
-                        text: "Checks " + esp32Checker.repoUrl + " for the latest SPI-brain release — even if " +
-                              "the ESP isn't initialized. Or use \"Browse this PC…\" to flash a local image. " +
-                              "Change repos in Settings."
+                        text: "Choose an ESP32 firmware .bin already saved on this computer. " +
+                              "Automatic release downloads are available on Update All."
                         font.pixelSize: 13
                         color: Material.hintTextColor
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-
-                    // Selected repo publishes only M1 firmware — no ESP source to pull.
-                    Label {
-                        visible: !view.espTracked
-                        text: "The selected repo (" + githubChecker.repoUrl + ") only currently tracks " +
-                              "M1 firmware — it has no ESP32 image to download. Pick a repo that ships ESP " +
-                              "firmware in Settings, or use \"Browse this PC…\" to flash a local ESP image."
-                        font.pixelSize: 13
-                        font.bold: true
-                        color: "#FF9800"
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -952,7 +924,7 @@ Item {
                     // Nothing chosen yet — a single hint, no competing actions.
                     Label {
                         visible: view.srcMode === ""
-                        text: "No firmware chosen yet — Check for updates or Browse this PC above."
+                        text: "No firmware chosen yet — browse this PC to select an ESP32 firmware .bin."
                         color: Material.hintTextColor
                         font.pixelSize: 14
                         wrapMode: Text.WordWrap
@@ -961,7 +933,7 @@ Item {
 
                     // ── RELEASE source: latest-release summary (after "Check for updates") ──
                     RowLayout {
-                        visible: view.srcMode === "release" && view.releaseInfo !== null
+                        visible: false   // automated releases live on Update All
                         spacing: 16
 
                         Label {
@@ -1029,7 +1001,11 @@ Item {
                     }
 
                     // Step 2 — flash it
-                    Label { text: "2.  Flash to the ESP32"; font.bold: true; font.pixelSize: 15; Layout.topMargin: 4 }
+                    Label {
+                        text: "2.  Flash to the ESP32"
+                        visible: view.srcMode === "file"
+                        font.bold: true; font.pixelSize: 15; Layout.topMargin: 4
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1043,14 +1019,20 @@ Item {
                             enabled: m1device.connected && !view.updating
                                      && view.flashFilePath.length > 0
                                      && view.md5Status !== "mismatch"
-                            onClicked: confirmDialog.open()
+                                     && (forceFlashCheck.checked
+                                         || (view.imageInspection.valid
+                                             && view.imageInspection.recommendedFlashAddr === view.flashAddr))
+                            onClicked: {
+                                if (view.preflightFlash())
+                                    confirmDialog.open()
+                            }
                         }
 
                         // RELEASE source → download the latest and flash it
                         Button {
                             text: view.downloading ? "Downloading…" : "Download and Flash Latest"
                             highlighted: true
-                            visible: view.srcMode === "release" && view.releaseInfo !== null
+                            visible: false
                             enabled: !view.downloading && !view.updating && m1device.connected
                             onClicked: {
                                 var asset = view.pickEspAsset()
@@ -1066,7 +1048,7 @@ Item {
 
                         Label {
                             text: "Target: 0x" + view.flashAddr.toString(16).toUpperCase().padStart(5, "0")
-                                  + (factoryRadio.checked ? "  (Factory)" : "  (App-only)")
+                                  + (view.factoryImage ? "  (Factory)" : "  (App-only)")
                             font.family: "Courier New"
                             font.pixelSize: 13
                             color: Material.hintTextColor
@@ -1209,7 +1191,38 @@ Item {
             view.downloadedVersion = ""
             view.md5Status = ""
             espStatusLabel.visible = false
-            view.checkSizeWarning()
+            view.inspectSelectedImage(true)
+        }
+    }
+
+    Dialog {
+        id: espPreflightDialog
+        title: "ESP32 image check"
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(view.width - 60, 540)
+        standardButtons: Dialog.Close
+        property string detail: ""
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            Label {
+                text: "No flash was started."
+                font.pixelSize: 16; font.bold: true; color: "#FF9800"
+                wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            Label {
+                text: espPreflightDialog.detail
+                font.pixelSize: 14
+                wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            Label {
+                text: "qMonstatek kept the M1 and ESP32 unchanged. The matching image type was selected when it could be determined."
+                font.pixelSize: 13; color: Material.hintTextColor
+                wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
         }
     }
 
@@ -1231,7 +1244,7 @@ Item {
             }
             Label {
                 text: "Flash address: 0x" + view.flashAddr.toString(16).toUpperCase().padStart(5, "0")
-                      + (factoryRadio.checked ? "  (Factory image)" : "  (App-only)")
+                      + (view.factoryImage ? "  (Factory image)" : "  (App-only)")
                 font.pixelSize: 13
             }
             Label {
@@ -1250,6 +1263,9 @@ Item {
         }
 
         onAccepted: {
+            // Final local preflight in case the file changed after selection.
+            if (!view.preflightFlash())
+                return
             view.updating = true
             view.updatePercent = 0
             view.espStalled = false

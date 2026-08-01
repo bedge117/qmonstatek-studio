@@ -12,10 +12,23 @@ Item {
 
     readonly property string catalogRepo: "bedge117/m1os-sdk"
     readonly property string catalogTag: "apps-v1"
+
+    // ---- LOCAL TEST MODE ----
+    // When true, the catalog + .m1app files are read from a folder on THIS PC
+    // (localDir) instead of GitHub, so unreleased apps never touch the internet.
+    // Populate localDir with: m1os-sdk/publish_local.sh
+    // Flip localMode to false to restore the GitHub-published catalog for release.
+    readonly property bool   localMode: true
+    readonly property string localDir: "D:/M1Projects/m1os-local-catalog"
+
     // Manifest + downloads use raw.githubusercontent.com / github.com (release
     // download host) — NOT the rate-limited api.github.com.
-    readonly property string manifestUrl: "https://raw.githubusercontent.com/" + catalogRepo + "/main/catalog.json"
-    readonly property string dlBase: "https://github.com/" + catalogRepo + "/releases/download/" + catalogTag + "/"
+    readonly property string manifestUrl: localMode
+        ? "file:///" + localDir + "/catalog.json"
+        : "https://raw.githubusercontent.com/" + catalogRepo + "/main/catalog.json"
+    readonly property string dlBase: localMode
+        ? ""
+        : "https://github.com/" + catalogRepo + "/releases/download/" + catalogTag + "/"
 
     property var apps: []            // full list: { name, file, size, category, tags, desc }
     property var categories: []      // from the manifest
@@ -45,9 +58,34 @@ Item {
     onFilterCategoryChanged: applyFilter()
     onSearchTextChanged: applyFilter()
 
+    function parseCatalog(text) {
+        try {
+            var m = JSON.parse(text)
+            view.apps = m.apps || []
+            view.categories = m.categories || []
+            view.applyFilter()
+            view.status = view.apps.length + " app(s) available" + (view.localMode ? " (local)" : "")
+        } catch (e) {
+            view.status = "Error parsing catalog"
+        }
+    }
+
     function refresh() {
         view.loading = true
         view.status = "Loading apps…"
+
+        // LOCAL MODE: read the catalog synchronously via C++ (QML XMLHttpRequest
+        // cannot read file:// URLs by default — it just hangs). Reliable, no net.
+        if (view.localMode) {
+            var text = selfUpdater.readLocalText(view.localDir + "/catalog.json")
+            view.loading = false
+            if (text && text.length > 0)
+                view.parseCatalog(text)
+            else
+                view.status = "Local catalog not found — run publish_local.sh (" + view.localDir + "/catalog.json)"
+            return
+        }
+
         var xhr = new XMLHttpRequest()
         xhr.timeout = 15000
         xhr.ontimeout = function() { view.loading = false; view.status = "Timed out — check your connection." }
@@ -55,15 +93,7 @@ Item {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
             view.loading = false
             if (xhr.status === 200) {
-                try {
-                    var m = JSON.parse(xhr.responseText)
-                    view.apps = m.apps || []
-                    view.categories = m.categories || []
-                    view.applyFilter()
-                    view.status = view.apps.length + " app(s) available"
-                } catch (e) {
-                    view.status = "Error parsing catalog"
-                }
+                view.parseCatalog(xhr.responseText)
             } else if (xhr.status === 0) {
                 view.status = "Can't reach the catalog — check your internet/DNS."
             } else {
@@ -79,8 +109,15 @@ Item {
         if (!m1device.connected) { view.status = "Connect your M1 first."; return }
         if (view.installing !== "") { view.status = "An install is already in progress."; return }
         view.installing = app.file
-        view.status = "Downloading " + app.name + "…"
-        catalogChecker.downloadAsset(view.dlBase + app.file, selfUpdater.tempDir() + "/" + app.file)
+        if (view.localMode) {
+            // The .m1app is already on disk — upload it straight to the SD card,
+            // no network download.
+            view.status = "Installing " + app.name + " from local folder…"
+            m1device.uploadFile(view.localDir + "/" + app.file, "0:/apps/" + app.file)
+        } else {
+            view.status = "Downloading " + app.name + "…"
+            catalogChecker.downloadAsset(view.dlBase + app.file, selfUpdater.tempDir() + "/" + app.file)
+        }
     }
 
     // download (catalogChecker) -> upload to SD (m1device) -> done

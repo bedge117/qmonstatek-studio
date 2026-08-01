@@ -22,6 +22,75 @@
 
 // Max consecutive WiFi TCP auto-reconnect attempts before giving up (§7).
 static constexpr int WIFI_RECONNECT_MAX = 8;
+static constexpr int SERIAL_RECONNECT_MAX = 12;
+
+namespace {
+
+constexpr qint64 ESP_APP_MAX_SIZE = 1600 * 1024;
+constexpr int ESP_PARTITION_TABLE_OFFSET = 0x8000;
+constexpr int ESP_PARTITION_TABLE_MARKER_SIZE = 2;
+
+struct EspImageInspection {
+    enum class Type { Unknown, Factory, AppOnly };
+
+    Type type = Type::Unknown;
+    bool valid = false;
+    int recommendedFlashAddr = -1;
+    QString detail;
+};
+
+EspImageInspection inspectEspImageBytes(const QByteArray &data, qint64 fileSize)
+{
+    const auto byteAt = [&data](int offset) -> uint8_t {
+        return offset >= 0 && offset < data.size()
+                   ? static_cast<uint8_t>(data.at(offset))
+                   : 0;
+    };
+
+    const bool hasEspHeader = byteAt(0) == 0xE9;
+    const bool hasPartitionTable = data.size() >= ESP_PARTITION_TABLE_OFFSET + ESP_PARTITION_TABLE_MARKER_SIZE
+                                   && byteAt(ESP_PARTITION_TABLE_OFFSET) == 0xAA
+                                   && byteAt(ESP_PARTITION_TABLE_OFFSET + 1) == 0x50;
+
+    if (hasEspHeader && hasPartitionTable) {
+        return { EspImageInspection::Type::Factory, true, 0x00000,
+                 QStringLiteral("Factory image detected (bootloader and partition table found). ")
+                 + QStringLiteral("It must flash at 0x00000.") };
+    }
+
+    if (hasEspHeader) {
+        if (fileSize > ESP_APP_MAX_SIZE) {
+            return { EspImageInspection::Type::AppOnly, false, 0x60000,
+                     QString("App-only image structure detected, but the file is %1 KB. ")
+                     .arg(fileSize / 1024)
+                     + QStringLiteral("App-only images must be under 1600 KB.") };
+        }
+        return { EspImageInspection::Type::AppOnly, true, 0x60000,
+                 QStringLiteral("App-only image detected. It must flash at 0x60000.") };
+    }
+
+    return { EspImageInspection::Type::Unknown, false, -1,
+             QStringLiteral("This file is not a recognizable ESP32 image (missing 0xE9 header at 0x00000).") };
+}
+
+QVariantMap toVariantMap(const EspImageInspection &inspection)
+{
+    QString type;
+    switch (inspection.type) {
+    case EspImageInspection::Type::Factory: type = QStringLiteral("factory"); break;
+    case EspImageInspection::Type::AppOnly: type = QStringLiteral("app"); break;
+    case EspImageInspection::Type::Unknown: type = QStringLiteral("unknown"); break;
+    }
+
+    return {
+        { QStringLiteral("type"), type },
+        { QStringLiteral("valid"), inspection.valid },
+        { QStringLiteral("recommendedFlashAddr"), inspection.recommendedFlashAddr },
+        { QStringLiteral("detail"), inspection.detail }
+    };
+}
+
+} // namespace
 
 M1Device::M1Device(QObject *parent)
     : QObject(parent)
@@ -46,29 +115,45 @@ M1Device::M1Device(QObject *parent)
     connect(&m_codec, &rpc::FrameCodec::frameReady,
             this, &M1Device::onFrameReceived);
 
+    // Menu-config write: writeMenuConfig() stages the file and uploads it straight
+    // to 0:/System/menu.cfg (the firmware creates 0:/System if missing). Uploads are
+    // serialized, so a single in-flight flag unambiguously maps this upload's
+    // completion/failure to the menu config without confusing it with other uploads.
+    connect(this, &M1Device::fileUploadComplete, this, [this]() {
+        if (m_menuCfgUploading) {
+            m_menuCfgUploading = false;
+            emit menuConfigSaved();
+        }
+    });
+    connect(this, &M1Device::fileOperationError, this, [this](const QString &) {
+        m_menuCfgUploading = false;   // menu.cfg upload failed -> no "saved"
+    });
+
     // Wire device discovery
     connect(&m_discovery, &DeviceDiscovery::deviceFound,
             this, &M1Device::onDeviceFound);
     connect(&m_discovery, &DeviceDiscovery::deviceLost,
             this, &M1Device::onDeviceLost);
 
-    // Periodic ping for connection health (COMMS_REBUILD_SPEC §3):
-    //   ping every 3s; declare the WiFi link dead ONLY when there have been no
-    //   inbound bytes for 20s OR 6 consecutive missed PONGs.
+    // Periodic ping for connection health.  An open COM handle only tells us
+    // that Windows still owns the device node; it does not prove that the M1
+    // CDC/RPC path is alive.
     connect(&m_pingTimer, &QTimer::timeout, this, [this]() {
-        if (!isConnected())
+        if (!isConnected() || m_keepaliveSuspended)
             return;
 
         const bool wifi = m_transport && m_transport->transportName() == "WiFi";
-        if (wifi) {
+        const bool usb = m_transport && m_transport->transportName() == "USB";
+        if (wifi || usb) {
             m_missedPongs++;
             const qint64 idle = QDateTime::currentMSecsSinceEpoch() - m_lastInboundMs;
             if (m_missedPongs >= 6 || idle > 20000) {
-                qWarning() << "WiFi link dead (missedPongs=" << m_missedPongs
+                qWarning() << (usb ? "USB" : "WiFi")
+                           << "link unresponsive (missedPongs=" << m_missedPongs
                            << " idleMs=" << idle << ") — disconnecting";
                 if (m_screenStreaming)
                     stopScreenStream();
-                // Clean TCP close sends FIN → ESP32 sends CLOSED → M1 clears s_route_tcp
+                // A close drives the existing transport-specific reconnect path.
                 m_transport->close();
                 return;
             }
@@ -90,6 +175,14 @@ M1Device::M1Device(QObject *parent)
     connect(&m_wifiReconnectTimer, &QTimer::timeout,
             this, &M1Device::tryWifiReconnect);
 
+    // Serial reconnect is deliberately independent of DeviceDiscovery's
+    // deviceFound edge. During a USB reset Windows can publish the old COM name
+    // before it can be opened; retrying the same port after a short settle time
+    // is the reliable way to survive bank swaps and normal reboots.
+    m_serialReconnectTimer.setSingleShot(true);
+    connect(&m_serialReconnectTimer, &QTimer::timeout,
+            this, &M1Device::trySerialReconnect);
+
     // FW update timeout (15s for START which includes bank erase, 10s for data/finish)
     m_fwUpdateTimeout.setSingleShot(true);
     connect(&m_fwUpdateTimeout, &QTimer::timeout, this, [this]() {
@@ -104,6 +197,7 @@ M1Device::M1Device(QObject *parent)
             qWarning() << "FW update timeout during" << state;
             m_fwUpdateState = FwUpdateState::Idle;
             m_fwUpdateData.clear();
+            resumeKeepaliveIfIdle();
 
             // If we never got valid device info, the firmware likely doesn't
             // support RPC (e.g. stock Monstatek firmware).
@@ -138,7 +232,7 @@ M1Device::M1Device(QObject *parent)
             m_espUpdateState = EspUpdateState::Idle;
             m_espUpdateData.clear();
             m_espUpdateStaleNack = true;  // M1 may still send a late NACK/ACK — absorb it
-            m_pingTimer.start(3000);
+            resumeKeepaliveIfIdle();
 
             emit espUpdateError("Timeout waiting for device response during " + state +
                                 ".\nClose qMonstatek, reboot the M1, then reopen qMonstatek and try again.");
@@ -148,12 +242,61 @@ M1Device::M1Device(QObject *parent)
     // File upload timeout
     m_fileUploadTimeout.setSingleShot(true);
     connect(&m_fileUploadTimeout, &QTimer::timeout, this, [this]() {
-        if (m_fileUploadState != FileUploadState::Idle) {
-            qWarning() << "File upload timeout";
-            m_fileUploadState = FileUploadState::Idle;
-            m_fileUploadData.clear();
-            emit fileOperationError("Upload timed out waiting for device response");
+        if (m_fileUploadState == FileUploadState::Idle)
+            return;
+
+        /* A lost WRITE_START ACK is safe to retry: firmware restarts that
+         * transfer atomically. A lost data ACK is also safe on current M1OS,
+         * which recognises the exact last chunk as an idempotent replay. */
+        if (isConnected() && m_fileUploadState == FileUploadState::WaitingStartAck
+            && m_fileUploadStartAttempts < 3) {
+            qWarning() << "File upload: START ACK timeout; retrying"
+                       << "attempt" << (m_fileUploadStartAttempts + 1);
+            fileUploadSendStart();
+            return;
         }
+        if (isConnected() && m_fileUploadState == FileUploadState::SendingData
+            && !m_fileUploadInflightChunk.isEmpty() && m_fileUploadChunkAttempts < 3) {
+            qWarning() << "File upload: DATA ACK timeout; replaying chunk"
+                       << "attempt" << (m_fileUploadChunkAttempts + 1);
+            fileUploadResendChunk();
+            return;
+        }
+
+        qWarning() << "File upload timeout";
+        resetFileUploadTransferState();
+        m_uploadQueue.clear();
+        m_uploadQueueIndex = -1;
+        m_mkdirQueue.clear();
+        m_mkdirQueueIndex = -1;
+        resumeKeepaliveIfIdle();
+        emit fileOperationError("Upload timed out waiting for device response");
+    });
+
+    // FILE_READ has no explicit end-of-file frame: the final data frame is
+    // shorter than the firmware's 1024-byte read block.  A timeout prevents a
+    // lost frame from leaving a view permanently in its loading state.
+    m_fileDownloadTimeout.setSingleShot(true);
+    connect(&m_fileDownloadTimeout, &QTimer::timeout, this, [this]() {
+        if (!m_fileDownloadActive)
+            return;
+        m_fileDownloadBuf.clear();
+        m_fileDownloadDest.clear();
+        m_fileDownloadActive = false;
+        qWarning() << "FILE_READ timed out";
+        emit fileOperationError("Timed out waiting for file data");
+    });
+
+    // APP_LIST is a complete SD directory/manifest scan. Never leave its
+    // pending flag latched forever if the device resets or a reply is lost;
+    // otherwise every later Menu Layout load is silently ignored.
+    m_appListTimeout.setSingleShot(true);
+    connect(&m_appListTimeout, &QTimer::timeout, this, [this]() {
+        if (!m_appListPending)
+            return;
+        m_appListPending = false;
+        qWarning() << "APP_LIST timed out";
+        emit appListError("Timed out waiting for the installed-app list");
     });
 
     // Start device scanning
@@ -172,12 +315,20 @@ bool M1Device::connectToDevice(const QString &portName)
         return false;
     }
 
+    m_serialReconnectTimer.stop();
+    m_serialReconnectPort.clear();
+    m_serialReconnectAttempts = 0;
     startSession();
     return true;
 }
 
 bool M1Device::connectToDeviceWifi(const QString &hostPort)
 {
+    // A user-selected WiFi connection supersedes any pending USB recovery.
+    m_serialReconnectTimer.stop();
+    m_serialReconnectPort.clear();
+    m_serialReconnectAttempts = 0;
+
     // Create the threaded WiFi transport (or reuse existing)
     if (!m_wifiTransport) {
         m_wifiTransport = new WifiTransport(this);
@@ -211,8 +362,12 @@ bool M1Device::connectToDeviceWifi(const QString &hostPort)
 
 void M1Device::disconnect()
 {
+    m_keepaliveSuspended = false;
     m_pingTimer.stop();
     m_wifiReconnectTimer.stop();
+    m_serialReconnectTimer.stop();
+    m_serialReconnectPort.clear();
+    m_serialReconnectAttempts = 0;
     m_wifiWasConnected = false;
     m_wifiReconnectAttempts = 0;
     if (m_screenStreaming) {
@@ -323,6 +478,7 @@ void M1Device::setTransport(AbstractTransport *transport)
 void M1Device::startSession()
 {
     m_codec.reset();
+    m_keepaliveSuspended = false;
     m_missedPongs = 0;
     m_lastInboundMs = QDateTime::currentMSecsSinceEpoch();
     // Fresh CRC-dialect handshake: assume correct until a validated reply proves
@@ -338,6 +494,32 @@ void M1Device::startSession()
     }
     QTimer::singleShot(100, this, &M1Device::requestDeviceInfo);
     m_pingTimer.start(3000);
+}
+
+void M1Device::suspendKeepalive()
+{
+    if (m_keepaliveSuspended)
+        return;
+
+    m_keepaliveSuspended = true;
+    m_pingTimer.stop();
+}
+
+void M1Device::resumeKeepaliveIfIdle()
+{
+    if (!m_keepaliveSuspended)
+        return;
+
+    if (m_fileUploadState != FileUploadState::Idle
+        || m_fwUpdateState != FwUpdateState::Idle
+        || m_espUpdateState != EspUpdateState::Idle
+        || m_bankErasePending) {
+        return;
+    }
+
+    m_keepaliveSuspended = false;
+    if (isConnected())
+        m_pingTimer.start(3000);
 }
 
 /* ──────────── Device Info ──────────── */
@@ -446,10 +628,48 @@ void M1Device::requestFileList(const QString &path)
     sendCommand(rpc::CMD_FILE_LIST, payload);
 }
 
+void M1Device::requestAppList()
+{
+    if (m_appListPending) {
+        qDebug() << "APP_LIST already in progress; retaining the existing request";
+        return;
+    }
+
+    // No payload; response comes back as CMD_APP_LIST -> handleAppListResp().
+    m_appListPending = true;
+    m_appListTimeout.start(8000);
+    sendCommand(rpc::CMD_APP_LIST, QByteArray());
+}
+
+void M1Device::writeMenuConfig(const QString &content)
+{
+    // Stage the generated menu.cfg to a temp file, then upload it whole to
+    // 0:/System/menu.cfg (self-healing rewrite; the firmware creates 0:/System if
+    // it does not exist). menuConfigSaved() fires on completion.
+    const QString tmp = QDir::tempPath() + "/m1_menu_cfg.txt";
+    QFile f(tmp);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        emit fileOperationError("Cannot stage menu.cfg locally: " + tmp);
+        return;
+    }
+    f.write(content.toUtf8());
+    f.close();
+
+    m_menuCfgUploading = true;
+    uploadFile(tmp, "0:/System/menu.cfg");
+}
+
 void M1Device::downloadFile(const QString &remotePath, const QString &localPath)
 {
+    if (m_fileDownloadActive) {
+        emit fileOperationError("Download already in progress");
+        return;
+    }
+
     m_fileDownloadBuf.clear();
     m_fileDownloadDest = localPath;
+    m_fileDownloadActive = true;
+    m_fileDownloadTimeout.start(10000);
 
     QByteArray payload = remotePath.toUtf8();
     payload.append('\0');
@@ -460,6 +680,12 @@ void M1Device::uploadFile(const QString &localPath, const QString &remotePath)
 {
     if (m_fileUploadState != FileUploadState::Idle) {
         emit fileOperationError("Upload already in progress");
+        return;
+    }
+    if (m_fwUpdateState != FwUpdateState::Idle
+        || m_espUpdateState != EspUpdateState::Idle
+        || m_bankErasePending) {
+        emit fileOperationError("Cannot upload while a firmware operation is in progress");
         return;
     }
 
@@ -490,12 +716,27 @@ void M1Device::uploadFile(const QString &localPath, const QString &remotePath)
     payload.append(remotePath.toUtf8());
     payload.append('\0');
 
+    m_fileUploadStartPayload = payload;
     m_fileUploadState = FileUploadState::WaitingStartAck;
-    m_fileUploadTimeout.start(10000);
-    sendCommand(rpc::CMD_FILE_WRITE_START, payload);
+    m_fileUploadStartAttempts = 0;
+    m_fileUploadChunkAttempts = 0;
+    m_fileUploadInflightChunk.clear();
+    suspendKeepalive();
+    fileUploadSendStart();
 
     qDebug() << "File upload: starting, size =" << m_fileUploadSize
              << "bytes, remote =" << remotePath;
+}
+
+void M1Device::fileUploadSendStart()
+{
+    ++m_fileUploadStartAttempts;
+    m_fileUploadPendingSeq = sendCommand(rpc::CMD_FILE_WRITE_START,
+                                          m_fileUploadStartPayload);
+    // The M1 must first acquire and validate the SD card.  Keep this above the
+    // firmware's bounded SD-status window so qM does not manufacture a retry
+    // storm while that check is still in progress.
+    m_fileUploadTimeout.start(10000);
 }
 
 void M1Device::fileUploadSendNextChunk()
@@ -504,7 +745,7 @@ void M1Device::fileUploadSendNextChunk()
         // All data sent — send FINISH
         m_fileUploadState = FileUploadState::WaitingFinishAck;
         m_fileUploadTimeout.start(10000);
-        sendCommand(rpc::CMD_FILE_WRITE_FINISH);
+        m_fileUploadPendingSeq = sendCommand(rpc::CMD_FILE_WRITE_FINISH);
         return;
     }
 
@@ -512,19 +753,44 @@ void M1Device::fileUploadSendNextChunk()
     int chunkLen = qMin(CHUNK_SIZE,
                         static_cast<int>(m_fileUploadSize - m_fileUploadOffset));
 
-    QByteArray chunkPayload;
-    chunkPayload.append(static_cast<char>(m_fileUploadOffset & 0xFF));
-    chunkPayload.append(static_cast<char>((m_fileUploadOffset >> 8) & 0xFF));
-    chunkPayload.append(static_cast<char>((m_fileUploadOffset >> 16) & 0xFF));
-    chunkPayload.append(static_cast<char>((m_fileUploadOffset >> 24) & 0xFF));
-    chunkPayload.append(m_fileUploadData.mid(
+    m_fileUploadInflightChunk.clear();
+    m_fileUploadInflightChunk.append(static_cast<char>(m_fileUploadOffset & 0xFF));
+    m_fileUploadInflightChunk.append(static_cast<char>((m_fileUploadOffset >> 8) & 0xFF));
+    m_fileUploadInflightChunk.append(static_cast<char>((m_fileUploadOffset >> 16) & 0xFF));
+    m_fileUploadInflightChunk.append(static_cast<char>((m_fileUploadOffset >> 24) & 0xFF));
+    m_fileUploadInflightChunk.append(m_fileUploadData.mid(
         static_cast<int>(m_fileUploadOffset), chunkLen));
 
-    sendCommand(rpc::CMD_FILE_WRITE_DATA, chunkPayload);
+    m_fileUploadChunkAttempts = 1;
+    m_fileUploadPendingSeq = sendCommand(rpc::CMD_FILE_WRITE_DATA,
+                                          m_fileUploadInflightChunk);
+    m_fileUploadTimeout.start(2500);
 
     m_fileUploadOffset += chunkLen;
     int pct = static_cast<int>(m_fileUploadOffset * 100 / m_fileUploadSize);
     emit fileUploadProgress(pct);
+}
+
+void M1Device::fileUploadResendChunk()
+{
+    ++m_fileUploadChunkAttempts;
+    m_fileUploadPendingSeq = sendCommand(rpc::CMD_FILE_WRITE_DATA,
+                                          m_fileUploadInflightChunk);
+    m_fileUploadTimeout.start(2500);
+}
+
+void M1Device::resetFileUploadTransferState()
+{
+    m_fileUploadTimeout.stop();
+    m_fileUploadState = FileUploadState::Idle;
+    m_fileUploadData.clear();
+    m_fileUploadStartPayload.clear();
+    m_fileUploadInflightChunk.clear();
+    m_fileUploadOffset = 0;
+    m_fileUploadSize = 0;
+    m_fileUploadPendingSeq = 0;
+    m_fileUploadStartAttempts = 0;
+    m_fileUploadChunkAttempts = 0;
 }
 
 void M1Device::deleteFile(const QString &remotePath)
@@ -734,6 +1000,12 @@ void M1Device::startFwUpdate(const QString &binFilePath)
         emit fwUpdateError("Firmware update already in progress");
         return;
     }
+    if (m_fileUploadState != FileUploadState::Idle
+        || m_espUpdateState != EspUpdateState::Idle
+        || m_bankErasePending) {
+        emit fwUpdateError("Cannot start an M1 update while another transfer is in progress");
+        return;
+    }
 
     QFile file(binFilePath);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -765,6 +1037,7 @@ void M1Device::startFwUpdate(const QString &binFilePath)
 
     m_fwUpdateOffset = 0;
     m_fwUpdateState = FwUpdateState::WaitingStartAck;
+    suspendKeepalive();
     m_fwUpdateTimeout.start(15000);  // 15s for bank erase
 
     qDebug() << "FW update: starting, size =" << m_fwUpdateSize << "bytes";
@@ -808,8 +1081,15 @@ void M1Device::swapBanks()
 
 void M1Device::eraseInactiveBank()
 {
+    if (m_fileUploadState != FileUploadState::Idle
+        || m_fwUpdateState != FwUpdateState::Idle
+        || m_espUpdateState != EspUpdateState::Idle
+        || m_bankErasePending) {
+        emit bankEraseError("Cannot erase a bank while another transfer is in progress");
+        return;
+    }
     m_bankErasePending = true;
-    m_pingTimer.stop();  // Erase takes ~5s; suspend pings so we don't timeout
+    suspendKeepalive();  // Erase takes ~5s; keep the RPC stream exclusive.
     sendCommand(rpc::CMD_FW_BANK_ERASE);
 }
 
@@ -859,10 +1139,36 @@ void M1Device::rebootEsp32()
     QTimer::singleShot(2500, this, &M1Device::requestDeviceInfo);
 }
 
+QVariantMap M1Device::inspectEspImage(const QString &binFilePath) const
+{
+    QFile file(binFilePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {
+            { QStringLiteral("type"), QStringLiteral("unknown") },
+            { QStringLiteral("valid"), false },
+            { QStringLiteral("recommendedFlashAddr"), -1 },
+            { QStringLiteral("detail"), QStringLiteral("Cannot open ESP32 firmware file: ") + binFilePath }
+        };
+    }
+
+    const qint64 size = file.size();
+    // Only the ESP header and the partition-table marker are needed to decide
+    // factory vs app-only.  Do not load a multi-megabyte image just to update
+    // the picker in QML.
+    const QByteArray prefix = file.read(ESP_PARTITION_TABLE_OFFSET + ESP_PARTITION_TABLE_MARKER_SIZE);
+    return toVariantMap(inspectEspImageBytes(prefix, size));
+}
+
 void M1Device::startEspUpdate(const QString &binFilePath, uint32_t flashAddr, bool force)
 {
     if (m_espUpdateState != EspUpdateState::Idle) {
         emit espUpdateError("ESP32 update already in progress");
+        return;
+    }
+    if (m_fileUploadState != FileUploadState::Idle
+        || m_fwUpdateState != FwUpdateState::Idle
+        || m_bankErasePending) {
+        emit espUpdateError("Cannot start an ESP32 update while another transfer is in progress");
         return;
     }
 
@@ -884,66 +1190,26 @@ void M1Device::startEspUpdate(const QString &binFilePath, uint32_t flashAddr, bo
         return;
     }
 
-    // Validate the image matches the selected flash type (unless overridden).
-    // A factory image is defined by STRUCTURE, not size: it has a bootloader
-    // (ESP magic 0xE9) at offset 0 and a partition table (magic 0xAA50) at
-    // 0x8000. Valid factory images range from ~1 MB (trimmed, like the stock
-    // network_adapter/StealthHybrid builds) to a full 4 MB (0xFF-padded, like
-    // ours) — so a minimum-size test is wrong and rejects genuine images.
-    constexpr uint32_t APP_MAX_SIZE = 1600 * 1024;  // 1600 KB
-    auto u8 = [this](int i) -> uint8_t {
-        return (i >= 0 && i < m_espUpdateData.size())
-                   ? static_cast<uint8_t>(m_espUpdateData[i]) : 0;
-    };
-
+    // Repeat the file-picker's local validation immediately before creating an
+    // ESP update request.  This catches a replaced file or a direct caller and
+    // exits before any serial traffic, erase, or M1 state change.
     if (!force) {
-        if (flashAddr == 0x00000) {
-            // Factory: require bootloader + partition table.
-            const bool hasBootloader = u8(0) == 0xE9;
-            const bool hasPartTable  = m_espUpdateData.size() > 0x8001 &&
-                                       u8(0x8000) == 0xAA && u8(0x8001) == 0x50;
-            if (!hasBootloader || !hasPartTable) {
-                emit espUpdateError(
-                    QString("This doesn't look like a factory image — no %1 found. "
-                            "It may be an app-only image (select App-Only), or enable "
-                            "\"Force flash\" if you're sure.")
-                        .arg(!hasBootloader ? "bootloader at 0x0"
-                                            : "partition table at 0x8000"));
-                m_espUpdateData.clear();
-                return;
-            }
-        } else if (flashAddr == 0x60000) {
-            // App-only: must be a bare app image — a valid ESP image (0xE9) that
-            // does NOT carry a partition table at 0x8000. A factory image (which
-            // has both a bootloader and a partition table) flashed at the app
-            // offset would brick the ESP, so reject it here.
-            const bool hasEspMagic  = u8(0) == 0xE9;
-            const bool hasPartTable = m_espUpdateData.size() > 0x8001 &&
-                                      u8(0x8000) == 0xAA && u8(0x8001) == 0x50;
-            if (!hasEspMagic) {
-                emit espUpdateError(
-                    "This isn't a valid ESP app image (no 0xE9 header at 0x0). "
-                    "Check the file, or enable \"Force flash\" if you're sure.");
-                m_espUpdateData.clear();
-                return;
-            }
-            if (hasPartTable) {
-                emit espUpdateError(
-                    "This looks like a factory image (partition table at 0x8000), "
-                    "not an app-only image — select Factory Image, or enable "
-                    "\"Force flash\".");
-                m_espUpdateData.clear();
-                return;
-            }
-            if (m_espUpdateSize > APP_MAX_SIZE) {
-                emit espUpdateError(
-                    QString("File too large for app-only flash (%1 KB). "
-                            "App-only images must be under 1600 KB. "
-                            "This looks like a factory image — select Factory Image instead.")
-                        .arg(m_espUpdateSize / 1024));
-                m_espUpdateData.clear();
-                return;
-            }
+        const EspImageInspection inspection = inspectEspImageBytes(m_espUpdateData, m_espUpdateSize);
+        QString rejection;
+        if (!inspection.valid) {
+            rejection = inspection.detail;
+        } else if (inspection.recommendedFlashAddr != static_cast<int>(flashAddr)) {
+            rejection = inspection.detail + QStringLiteral(" qMonstatek changed no device state; select the matching image type.");
+        }
+
+        if (!rejection.isEmpty()) {
+            m_espUpdateData.clear();
+            // Let the manual pane treat this as a local correction, while older
+            // update flows still receive their normal failure signal instead of
+            // remaining in a busy state.
+            emit espUpdatePreflightError(rejection, inspection.recommendedFlashAddr);
+            emit espUpdateError(rejection);
+            return;
         }
     }
 
@@ -954,7 +1220,7 @@ void M1Device::startEspUpdate(const QString &binFilePath, uint32_t flashAddr, bo
 
     m_espUpdateOffset = 0;
     m_espUpdateState = EspUpdateState::WaitingStartAck;
-    m_pingTimer.stop();  // user-requested: suspend pings during ESP flash
+    suspendKeepalive();
     m_espUpdateTimeout.start(120000);  // 120s — 4MB factory erase can take 60-80s on ESP32
 
     // Log file MD5 for correlation with M1's local hash — verifies USB transfer integrity
@@ -1000,11 +1266,12 @@ void M1Device::espUpdateSendNextChunk()
 
 /* ──────────── Internal ──────────── */
 
-void M1Device::sendCommand(uint8_t cmd, const QByteArray &payload)
+uint8_t M1Device::sendCommand(uint8_t cmd, const QByteArray &payload)
 {
     uint8_t seq = m_codec.nextSeq();
     QByteArray frame = rpc::FrameCodec::buildFrame(cmd, seq, payload);
     m_transport->send(frame);
+    return seq;
 }
 
 void M1Device::onTransportData(const QByteArray &data)
@@ -1054,6 +1321,9 @@ void M1Device::onFrameReceived(rpc::Frame frame)
         break;
     case rpc::CMD_FILE_READ_DATA:
         handleFileReadData(frame);
+        break;
+    case rpc::CMD_APP_LIST:
+        handleAppListResp(frame);
         break;
     case rpc::CMD_ACK:
         handleAck(frame);
@@ -1190,10 +1460,10 @@ void M1Device::handleDeviceInfoResp(const rpc::Frame &frame)
     constexpr int FW_VARIANT_SIZE = offsetof(rpc::DeviceInfoPayload, fw_variant) + 1;
     m_deviceInfo.fwVariant = (frame.payload.size() >= FW_VARIANT_SIZE) ? info->fw_variant : 0;
 
-    // Mobile/WiFi session flag (appended after fw_variant). Older firmware that
-    // doesn't send it reads as "no mobile session".
+    // Live remote-app transport bits (Wi-Fi=bit0, Bluetooth Direct=bit1).
+    // Older firmware that doesn't send it reads as "not connected".
     constexpr int LINK_ACTIVE_SIZE = offsetof(rpc::DeviceInfoPayload, link_active) + 1;
-    m_deviceInfo.linkActive = (frame.payload.size() >= LINK_ACTIVE_SIZE) && (info->link_active != 0);
+    m_deviceInfo.linkStatus = (frame.payload.size() >= LINK_ACTIVE_SIZE) ? info->link_active : 0;
 
     emit deviceInfoUpdated();
 }
@@ -1332,27 +1602,92 @@ void M1Device::handleFileListResp(const rpc::Frame &frame)
 
 void M1Device::handleFileReadData(const rpc::Frame &frame)
 {
-    if (frame.payload.size() < 4) return;
+    if (!m_fileDownloadActive || frame.payload.size() < 4)
+        return;
 
-    // First 4 bytes = offset, rest = data
+    const auto *data = reinterpret_cast<const unsigned char *>(frame.payload.constData());
+    const uint32_t offset = uint32_t(data[0]) | (uint32_t(data[1]) << 8) |
+                            (uint32_t(data[2]) << 16) | (uint32_t(data[3]) << 24);
+    if (offset != uint32_t(m_fileDownloadBuf.size())) {
+        m_fileDownloadTimeout.stop();
+        m_fileDownloadBuf.clear();
+        m_fileDownloadDest.clear();
+        m_fileDownloadActive = false;
+        emit fileOperationError("Download stream was out of order");
+        return;
+    }
+
+    // First 4 bytes = offset, rest = data. The M1 firmware reads files in
+    // 1024-byte blocks, so the first short block terminates the stream.
+    constexpr int FILE_READ_CHUNK_SIZE = 1024;
+    const int dataSize = frame.payload.size() - 4;
     m_fileDownloadBuf.append(frame.payload.mid(4));
+    m_fileDownloadTimeout.start(10000);
 
-    // Simple heuristic: if chunk is less than 512 bytes, it's the last chunk
-    if (frame.payload.size() - 4 < 512) {
+    if (dataSize < FILE_READ_CHUNK_SIZE) {
+        m_fileDownloadTimeout.stop();
         // Write to local file
-        QFile outFile(m_fileDownloadDest);
+        const QString dest = m_fileDownloadDest;
+        QFile outFile(dest);
         if (outFile.open(QIODevice::WriteOnly)) {
             outFile.write(m_fileDownloadBuf);
             outFile.close();
-            emit fileDownloadComplete(m_fileDownloadDest);
+            m_fileDownloadBuf.clear();
+            m_fileDownloadDest.clear();
+            m_fileDownloadActive = false;
+            emit fileDownloadComplete(dest);
         } else {
-            emit fileOperationError("Cannot write to: " + m_fileDownloadDest);
+            m_fileDownloadBuf.clear();
+            m_fileDownloadDest.clear();
+            m_fileDownloadActive = false;
+            emit fileOperationError("Cannot write to: " + dest);
         }
-        m_fileDownloadBuf.clear();
     }
 }
 
-void M1Device::handleAck(const rpc::Frame & /*frame*/)
+void M1Device::handleAppListResp(const rpc::Frame &frame)
+{
+    m_appListTimeout.stop();
+    m_appListPending = false;
+
+    // Payload: [count:1] then per app [nl:1][name][fl:1][file][cl:1][category].
+    const QByteArray &p = frame.payload;
+    QVariantList apps;
+    if (p.isEmpty()) {
+        emit appListReceived(apps);
+        return;
+    }
+
+    const auto *d = reinterpret_cast<const unsigned char *>(p.constData());
+    int total = p.size();
+    int count = d[0];
+    int off = 1;
+
+    auto readStr = [&](QString &out) -> bool {
+        if (off >= total) return false;
+        int len = d[off++];
+        if (off + len > total) return false;
+        out = QString::fromUtf8(reinterpret_cast<const char *>(d + off), len);
+        off += len;
+        return true;
+    };
+
+    for (int i = 0; i < count; i++) {
+        QString name, file, cat;
+        if (!readStr(name) || !readStr(file) || !readStr(cat))
+            break;   // truncated/malformed — stop cleanly with what we parsed
+        QVariantMap app;
+        app["name"]     = name;
+        app["file"]     = file;
+        app["category"] = cat;
+        apps.append(app);
+    }
+
+    qDebug() << "APP_LIST: parsed" << apps.size() << "of" << count << "apps";
+    emit appListReceived(apps);
+}
+
+void M1Device::handleAck(const rpc::Frame &frame)
 {
     // NOTE: no blanket "RPC ACK received" log here — an ACK is the normal reply to
     // every button press / screen start-stop / GPIO write / file op / set-log-level,
@@ -1362,7 +1697,7 @@ void M1Device::handleAck(const rpc::Frame & /*frame*/)
     // Bank erase ACK — inactive bank has been wiped
     if (m_bankErasePending) {
         m_bankErasePending = false;
-        m_pingTimer.start(3000);
+        resumeKeepaliveIfIdle();
         qDebug() << "Bank erase: ACK received, inactive bank wiped";
         emit bankEraseComplete();
         return;
@@ -1403,6 +1738,7 @@ void M1Device::handleAck(const rpc::Frame & /*frame*/)
             m_fwUpdateTimeout.stop();
             m_fwUpdateState = FwUpdateState::Idle;
             m_fwUpdateData.clear();
+            resumeKeepaliveIfIdle();
             emit fwUpdateComplete();
             return;
         default:
@@ -1429,7 +1765,7 @@ void M1Device::handleAck(const rpc::Frame & /*frame*/)
             m_espUpdateTimeout.stop();
             m_espUpdateState = EspUpdateState::Idle;
             m_espUpdateData.clear();
-            m_pingTimer.start(3000);
+            resumeKeepaliveIfIdle();
             emit espUpdateComplete();
             return;
         default:
@@ -1438,26 +1774,26 @@ void M1Device::handleAck(const rpc::Frame & /*frame*/)
     }
 
     // File upload state machine
-    if (m_fileUploadState != FileUploadState::Idle) {
+    if (m_fileUploadState != FileUploadState::Idle
+        && frame.seq == m_fileUploadPendingSeq) {
         switch (m_fileUploadState) {
         case FileUploadState::WaitingStartAck:
             qDebug() << "File upload: START ACK'd, sending data...";
             m_fileUploadState = FileUploadState::SendingData;
-            m_fileUploadTimeout.start(10000);
             fileUploadSendNextChunk();
             return;
         case FileUploadState::SendingData:
-            m_fileUploadTimeout.start(10000);
+            m_fileUploadInflightChunk.clear();
+            m_fileUploadChunkAttempts = 0;
             fileUploadSendNextChunk();
             return;
         case FileUploadState::WaitingFinishAck:
             qDebug() << "File upload: FINISH ACK'd, upload complete!";
-            m_fileUploadTimeout.stop();
-            m_fileUploadState = FileUploadState::Idle;
-            m_fileUploadData.clear();
+            resetFileUploadTransferState();
             if (m_uploadQueueIndex >= 0) {
                 advanceUploadQueue();
             } else {
+                resumeKeepaliveIfIdle();
                 emit fileUploadComplete();
             }
             return;
@@ -1578,10 +1914,30 @@ void M1Device::handleNack(const rpc::Frame &frame)
 
     qWarning() << "RPC NACK:" << errMsg;
 
+    if (m_appListPending) {
+        m_appListTimeout.stop();
+        m_appListPending = false;
+        emit appListError(errMsg);
+        return;
+    }
+
+    if (m_fileDownloadActive) {
+        m_fileDownloadTimeout.stop();
+        const QString dest = m_fileDownloadDest;
+        m_fileDownloadBuf.clear();
+        m_fileDownloadDest.clear();
+        m_fileDownloadActive = false;
+        if (errCode == rpc::ERR_FILE_NOT_FOUND)
+            emit fileDownloadMissing(dest);
+        else
+            emit fileOperationError("Download failed: " + errMsg);
+        return;
+    }
+
     // Bank erase NACK — erase failed
     if (m_bankErasePending) {
         m_bankErasePending = false;
-        m_pingTimer.start(3000);
+        resumeKeepaliveIfIdle();
         qWarning() << "Bank erase failed:" << errMsg;
         emit bankEraseError(errMsg);
         return;
@@ -1601,6 +1957,7 @@ void M1Device::handleNack(const rpc::Frame &frame)
         m_fwUpdateTimeout.stop();
         m_fwUpdateState = FwUpdateState::Idle;
         m_fwUpdateData.clear();
+        resumeKeepaliveIfIdle();
         emit fwUpdateError(errMsg);
         return;
     }
@@ -1611,21 +1968,35 @@ void M1Device::handleNack(const rpc::Frame &frame)
         m_espUpdateTimeout.stop();
         m_espUpdateState = EspUpdateState::Idle;
         m_espUpdateData.clear();
-        m_pingTimer.start(3000);  // Resume polling
+        resumeKeepaliveIfIdle();
         emit espUpdateError(errMsg);
         return;
     }
 
-    // If file upload is in progress, abort it (and the queue)
-    if (m_fileUploadState != FileUploadState::Idle) {
+    // Only a NACK for the in-flight command may abort an upload. An unrelated
+    // deferred operation used to be able to kill a healthy transfer here.
+    if (m_fileUploadState != FileUploadState::Idle
+        && frame.seq == m_fileUploadPendingSeq) {
+        if (m_fileUploadState == FileUploadState::WaitingStartAck
+            && errCode == rpc::ERR_BUSY && isConnected()
+            && m_fileUploadStartAttempts < 3) {
+            qInfo() << "File upload: device busy on START; retrying shortly";
+            m_fileUploadTimeout.stop();
+            QTimer::singleShot(250, this, [this]() {
+                if (m_fileUploadState == FileUploadState::WaitingStartAck
+                    && isConnected()) {
+                    fileUploadSendStart();
+                }
+            });
+            return;
+        }
         qWarning() << "File upload aborted due to NACK:" << errMsg;
-        m_fileUploadTimeout.stop();
-        m_fileUploadState = FileUploadState::Idle;
-        m_fileUploadData.clear();
+        resetFileUploadTransferState();
         m_uploadQueue.clear();
         m_uploadQueueIndex = -1;
         m_mkdirQueue.clear();
         m_mkdirQueueIndex = -1;
+        resumeKeepaliveIfIdle();
         emit fileOperationError("Upload failed: " + errMsg);
         return;
     }
@@ -1672,11 +2043,24 @@ void M1Device::onTransportConnected(bool connected)
     {
         QString lastPort = m_transport ? m_transport->targetName() : QString();
 
+        m_keepaliveSuspended = false;
         m_pingTimer.stop();
         m_codec.reset();
         m_deviceInfo = DeviceInfo{};
         m_screenStreaming = false;
         m_bankSwapPending = false;
+        m_appListTimeout.stop();
+        if (m_appListPending) {
+            m_appListPending = false;
+            emit appListError("Device disconnected while loading installed apps");
+        }
+        if (m_fileDownloadActive) {
+            m_fileDownloadTimeout.stop();
+            m_fileDownloadBuf.clear();
+            m_fileDownloadDest.clear();
+            m_fileDownloadActive = false;
+            emit fileOperationError("Device disconnected while reading a file");
+        }
         m_fwUpdateTimeout.stop();
         if (m_fwUpdateState != FwUpdateState::Idle) {
             m_fwUpdateState = FwUpdateState::Idle;
@@ -1690,10 +2074,8 @@ void M1Device::onTransportConnected(bool connected)
             m_espUpdateData.clear();
             emit espUpdateError("Device disconnected during ESP32 update");
         }
-        m_fileUploadTimeout.stop();
         if (m_fileUploadState != FileUploadState::Idle) {
-            m_fileUploadState = FileUploadState::Idle;
-            m_fileUploadData.clear();
+            resetFileUploadTransferState();
             emit fileOperationError("Device disconnected during file upload");
         }
         m_uploadQueue.clear();
@@ -1718,12 +2100,14 @@ void M1Device::onTransportConnected(bool connected)
                 m_wifiReconnectTimer.start(delay);
             }
         } else if (!m_userDisconnecting && !lastPort.isEmpty()) {
-            // Serial: tell discovery to forget the port so the next scan
-            // re-detects it (handles fast reboots where the COM port reappears
-            // within the 2-second scan window).
+            // Serial: tell discovery to forget the port, but do not rely on
+            // its next deviceFound edge. USB reset can report a stale COM name
+            // that still fails to open (QSerialPort error 8) for a short time.
             qInfo() << "Unexpected disconnect on" << lastPort
-                    << "— will auto-reconnect when device reappears";
+                    << "— waiting for USB re-enumeration";
             m_discovery.forgetPort(lastPort);
+            m_serialReconnectAttempts = 0;
+            scheduleSerialReconnect(lastPort, 1500);
         }
         m_userDisconnecting = false;
     }
@@ -1732,10 +2116,59 @@ void M1Device::onTransportConnected(bool connected)
 
 void M1Device::onDeviceFound(const QString &portName)
 {
-    if (m_autoConnect && !isConnected()) {
-        qInfo() << "Auto-connecting to" << portName;
-        connectToDevice(portName);
+    if (!m_autoConnect || isConnected())
+        return;
+
+    // A reboot reconnect is already waiting for the operating system to finish
+    // creating the CDC node.  Retain a possibly new COM number, but let that
+    // timer perform the open instead of racing the driver with this signal.
+    if (m_serialReconnectTimer.isActive() || !m_serialReconnectPort.isEmpty()) {
+        m_serialReconnectPort = portName;
+        return;
     }
+
+    if (m_autoConnect) {
+        qInfo() << "Auto-connecting to" << portName;
+        if (!connectToDevice(portName)) {
+            m_serialReconnectAttempts = 0;
+            scheduleSerialReconnect(portName, 750);
+        }
+    }
+}
+
+void M1Device::scheduleSerialReconnect(const QString &portName, int delayMs)
+{
+    if (!m_autoConnect || isConnected() || portName.isEmpty())
+        return;
+
+    m_serialReconnectPort = portName;
+    if (!m_serialReconnectTimer.isActive())
+        m_serialReconnectTimer.start(qMax(0, delayMs));
+}
+
+void M1Device::trySerialReconnect()
+{
+    if (!m_autoConnect || isConnected() || m_serialReconnectPort.isEmpty())
+        return;
+
+    if (m_serialReconnectAttempts >= SERIAL_RECONNECT_MAX) {
+        qWarning() << "USB reconnect gave up after" << m_serialReconnectAttempts
+                   << "attempts on" << m_serialReconnectPort;
+        m_serialReconnectPort.clear();
+        return;
+    }
+
+    ++m_serialReconnectAttempts;
+    qInfo() << "USB reconnect attempt" << m_serialReconnectAttempts
+            << "on" << m_serialReconnectPort;
+    if (connectToDevice(m_serialReconnectPort))
+        return;
+
+    // 0.5, 1, then 2 seconds between attempts. This is long enough for the
+    // Windows CDC driver to complete re-enumeration without making a normal
+    // reset feel sluggish.
+    const int delay = qMin(2000, 500 << qMin(m_serialReconnectAttempts - 1, 2));
+    m_serialReconnectTimer.start(delay);
 }
 
 void M1Device::onDeviceLost(const QString &portName)

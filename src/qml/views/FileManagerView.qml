@@ -197,6 +197,10 @@ Item {
             if (connected && view.pendingDelete) {
                 view.statusText = "Reconnected -- checking delete result..."
                 reconnectRefreshTimer.start()
+            } else if (connected && view.visible && view.fileEntries.length === 0) {
+                // A hidden StackLayout page must not start an SD operation when
+                // the device reconnects. Only refresh the page the user can see.
+                refresh()
             }
         }
     }
@@ -718,7 +722,9 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        if (m1device.connected) refresh()
-    }
+    // All StackLayout pages are constructed at application startup.  Requesting
+    // 0:/ here while hidden races Menu Layout's APP_LIST request and can consume
+    // the single SD/RPC worker before the user ever opens either page.
+    onVisibleChanged: if (visible && m1device.connected && fileEntries.length === 0) refresh()
+    Component.onCompleted: if (visible && m1device.connected) refresh()
 }

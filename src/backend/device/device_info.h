@@ -48,8 +48,9 @@ struct DeviceInfo {
     // Firmware variant: 0 = normal working FW, 1 = Recovery, 2 = Restore Host
     uint8_t  fwVariant = 0;
 
-    // True if a mobile app is currently connected to the M1 over WiFi.
-    bool     linkActive = false;
+    // Live remote-app transport bits reported by the ESP via the M1:
+    // bit0 = Wi-Fi/TCP, bit1 = Bluetooth Direct.
+    uint8_t  linkStatus = 0;
 
     // True if we received valid device info via RPC
     bool hasDeviceInfo() const {

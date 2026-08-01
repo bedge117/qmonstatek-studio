@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QVariantMap>
 
 #include "device_info.h"
 #include "screen_buffer.h"
@@ -49,6 +50,8 @@ class M1Device : public QObject {
     Q_PROPERTY(int c3Revision READ c3Revision NOTIFY deviceInfoUpdated)
     Q_PROPERTY(int fwVariant READ fwVariant NOTIFY deviceInfoUpdated)
     Q_PROPERTY(bool mobileLinkActive READ mobileLinkActive NOTIFY deviceInfoUpdated)
+    Q_PROPERTY(bool mobileWifiActive READ mobileWifiActive NOTIFY deviceInfoUpdated)
+    Q_PROPERTY(bool mobileBluetoothActive READ mobileBluetoothActive NOTIFY deviceInfoUpdated)
     Q_PROPERTY(bool isRestoreHost READ isRestoreHost NOTIFY deviceInfoUpdated)
     Q_PROPERTY(bool hasDeviceInfo READ hasDeviceInfo NOTIFY deviceInfoUpdated)
     Q_PROPERTY(int activeBank READ activeBank NOTIFY deviceInfoUpdated)
@@ -114,7 +117,9 @@ public:
     int c3Revision() const { return m_deviceInfo.c3Revision; }
     int fwVariant() const { return m_deviceInfo.fwVariant; }
     bool isRestoreHost() const { return m_deviceInfo.fwVariant == 2; }
-    bool mobileLinkActive() const { return m_deviceInfo.linkActive; }
+    bool mobileLinkActive() const { return (m_deviceInfo.linkStatus & 0x03u) != 0; }
+    bool mobileWifiActive() const { return (m_deviceInfo.linkStatus & 0x01u) != 0; }
+    bool mobileBluetoothActive() const { return (m_deviceInfo.linkStatus & 0x02u) != 0; }
     bool hasDeviceInfo() const { return m_deviceInfo.hasDeviceInfo(); }
     int activeBank() const { return m_deviceInfo.bankNumber(); }
     bool sdCardPresent() const { return m_deviceInfo.sdCardPresent; }
@@ -147,6 +152,11 @@ public:
     Q_INVOKABLE void renameFile(const QString &oldPath, const QString &newPath); // rename or move
     Q_INVOKABLE void makeDirectory(const QString &remotePath);
 
+    /* Menu customization: enumerate installed .m1app apps (name + tag) and write
+     * the whole 0:/System/menu.cfg the editor generates. */
+    Q_INVOKABLE void requestAppList();
+    Q_INVOKABLE void writeMenuConfig(const QString &content);
+
     /* SD card mount/unmount */
     Q_INVOKABLE void mountSdCard();
     Q_INVOKABLE void unmountSdCard();
@@ -165,6 +175,10 @@ public:
     Q_INVOKABLE void requestEspInfo();
     Q_INVOKABLE void initEsp32();
     Q_INVOKABLE void rebootEsp32();
+    // Read the ESP image header and partition-table marker without talking to
+    // the device.  The manual updater uses this to select the safe address as
+    // soon as a file is chosen; startEspUpdate repeats the check before I/O.
+    Q_INVOKABLE QVariantMap inspectEspImage(const QString &binFilePath) const;
     Q_INVOKABLE void startEspUpdate(const QString &binFilePath, uint32_t flashAddr, bool force = false);
 
     /* Debug / CLI terminal */
@@ -195,12 +209,18 @@ signals:
     void fileListReceived(const QString &path, const QJsonArray &entries);
     void fileDownloadProgress(int percent);
     void fileDownloadComplete(const QString &localPath);
+    void fileDownloadMissing(const QString &localPath);
     void fileUploadProgress(int percent);
     void fileUploadComplete();
     void fileDeleteComplete();
     void fileRenameComplete();
     void fileMkdirComplete();
     void fileOperationError(const QString &message);
+
+    /* Menu customization signals */
+    void appListReceived(const QVariantList &apps);   // each: {name, file, category}
+    void appListError(const QString &message);
+    void menuConfigSaved();
     void multiUploadProgress(int fileIndex, int totalFiles, const QString &fileName);
     void multiUploadComplete(int totalFiles);
     void sdMountChanged(bool mounted);
@@ -220,6 +240,9 @@ signals:
     void espUpdateProgress(int percent);
     void espUpdateStatus(const QString &status);
     void espUpdateComplete();
+    // Local image validation rejected the request before any M1/ESP traffic.
+    // suggestedFlashAddr is -1 when the image cannot be identified safely.
+    void espUpdatePreflightError(const QString &message, int suggestedFlashAddr);
     void espUpdateError(const QString &message);
 
     /* Debug / CLI */
@@ -241,12 +264,14 @@ private slots:
     void tryWifiReconnect();
 
 private:
-    void sendCommand(uint8_t cmd, const QByteArray &payload = {});
+    void trySerialReconnect();
+    uint8_t sendCommand(uint8_t cmd, const QByteArray &payload = {});
     void handleDeviceInfoResp(const rpc::Frame &frame);
     void handleScreenFrame(const rpc::Frame &frame);
     void handleFwInfoResp(const rpc::Frame &frame);
     void handleFileListResp(const rpc::Frame &frame);
     void handleFileReadData(const rpc::Frame &frame);
+    void handleAppListResp(const rpc::Frame &frame);
     void handleAck(const rpc::Frame &frame);
     void handleNack(const rpc::Frame &frame);
     void fwUpdateSendNextChunk();
@@ -256,6 +281,11 @@ private:
 
     /** Post-connect handshake (ping, device info, keepalive). */
     void startSession();
+    /** Keep PING traffic out of an exclusive file/firmware transaction. */
+    void suspendKeepalive();
+    void resumeKeepaliveIfIdle();
+    /** Retry a USB CDC port after a reset/re-enumeration race. */
+    void scheduleSerialReconnect(const QString &portName, int delayMs);
 
     /* Transports — serial is always available, WiFi created on demand */
     AbstractTransport *m_transport = nullptr;
@@ -287,9 +317,17 @@ private:
     bool     m_autoConnect = true;
     bool     m_userDisconnecting = false;
     QTimer   m_pingTimer;
+    bool     m_keepaliveSuspended = false;
     qint64   m_lastPingTime = 0;
     int      m_missedPongs = 0;
     qint64   m_lastInboundMs = 0;   // last inbound byte/frame time (liveness, §3)
+
+    /* USB CDC briefly remains listed while Windows tears it down after an M1
+     * reset.  Discovery can see that stale COM name before QSerialPort can
+     * open it, so a single deviceFound event is not a reliable reconnect. */
+    QTimer   m_serialReconnectTimer;
+    QString  m_serialReconnectPort;
+    int      m_serialReconnectAttempts = 0;
 
     /* Latest finished (upscaled) screen frame — pushed to QML and used by
      * screenshot save. Decoded on the worker thread for WiFi, on the GUI
@@ -308,7 +346,12 @@ private:
     QByteArray m_fileDownloadBuf;
     QString    m_fileDownloadDest;
     uint32_t   m_fileExpectedSize = 0;
+    bool       m_fileDownloadActive = false;
+    QTimer     m_fileDownloadTimeout;
+    bool       m_appListPending = false;
+    QTimer     m_appListTimeout;
     uint8_t    m_pendingFileCmd = 0;   // tracks last file op for ACK routing
+    bool       m_menuCfgUploading = false;  // the in-flight upload is 0:/System/menu.cfg
     bool       m_bankSwapPending = false;
     bool       m_bankErasePending = false;
 
@@ -321,10 +364,18 @@ private:
     };
     FileUploadState m_fileUploadState = FileUploadState::Idle;
     QByteArray      m_fileUploadData;
+    QByteArray      m_fileUploadStartPayload;
+    QByteArray      m_fileUploadInflightChunk;
     uint32_t        m_fileUploadOffset = 0;
     uint32_t        m_fileUploadSize = 0;
+    uint8_t         m_fileUploadPendingSeq = 0;
+    int             m_fileUploadStartAttempts = 0;
+    int             m_fileUploadChunkAttempts = 0;
     QTimer          m_fileUploadTimeout;
+    void            fileUploadSendStart();
     void            fileUploadSendNextChunk();
+    void            fileUploadResendChunk();
+    void            resetFileUploadTransferState();
 
     /* Multi-file upload queue */
     struct UploadQueueItem {

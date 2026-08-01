@@ -20,6 +20,11 @@ public:
 
     Q_INVOKABLE QString tempDir() const;
 
+    // Read a local text file (e.g. a local App Catalog manifest) and return its
+    // contents, or "" if it can't be opened. Reliable local-file read for QML,
+    // which cannot XHR file:// URLs by default.
+    Q_INVOKABLE QString readLocalText(const QString &path) const;
+
     /* Firmware bundled inside the app for fully-offline recovery.
      * bundledFirmwarePath() extracts it to a temp file (once) and returns the
      * local path, or "" if this build has no bundled image. */
