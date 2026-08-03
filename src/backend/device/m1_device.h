@@ -152,9 +152,13 @@ public:
     Q_INVOKABLE void renameFile(const QString &oldPath, const QString &newPath); // rename or move
     Q_INVOKABLE void makeDirectory(const QString &remotePath);
 
-    /* Menu customization: enumerate installed .m1app apps (name + tag) and write
-     * the whole 0:/System/menu.cfg the editor generates. */
+    /* Menu customization / catalog: enumerate installed .m1app apps and write
+     * the whole 0:/System/menu.cfg the editor generates. The list includes an
+     * optional manifest version on M1OS builds that support the extended RPC. */
     Q_INVOKABLE void requestAppList();
+    /* Dump the live menu structure (built-in items + apps per category, in order)
+     * so the menu editor can show both and mark which entries are hard-coded. */
+    Q_INVOKABLE void requestMenuList();
     Q_INVOKABLE void writeMenuConfig(const QString &content);
 
     /* SD card mount/unmount */
@@ -218,8 +222,10 @@ signals:
     void fileOperationError(const QString &message);
 
     /* Menu customization signals */
-    void appListReceived(const QVariantList &apps);   // each: {name, file, category}
+    void appListReceived(const QVariantList &apps);   // each: {name, file, category, version?}
     void appListError(const QString &message);
+    // each category: {key, items:[{title, type:"builtin"|"app", file}]}
+    void menuListReceived(const QVariantList &categories);
     void menuConfigSaved();
     void multiUploadProgress(int fileIndex, int totalFiles, const QString &fileName);
     void multiUploadComplete(int totalFiles);
@@ -271,7 +277,8 @@ private:
     void handleFwInfoResp(const rpc::Frame &frame);
     void handleFileListResp(const rpc::Frame &frame);
     void handleFileReadData(const rpc::Frame &frame);
-    void handleAppListResp(const rpc::Frame &frame);
+    void handleAppListResp(const rpc::Frame &frame, bool includesVersion);
+    void handleMenuListResp(const rpc::Frame &frame);
     void handleAck(const rpc::Frame &frame);
     void handleNack(const rpc::Frame &frame);
     void fwUpdateSendNextChunk();
@@ -349,7 +356,10 @@ private:
     bool       m_fileDownloadActive = false;
     QTimer     m_fileDownloadTimeout;
     bool       m_appListPending = false;
+    bool       m_appListUsingExtended = false;
     QTimer     m_appListTimeout;
+    QTimer     m_appListRetryTimer;
+    int        m_appListBusyRetries = 0;
     uint8_t    m_pendingFileCmd = 0;   // tracks last file op for ACK routing
     bool       m_menuCfgUploading = false;  // the in-flight upload is 0:/System/menu.cfg
     bool       m_bankSwapPending = false;

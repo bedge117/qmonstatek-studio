@@ -79,7 +79,6 @@ Rectangle {
         { name: "swdRecovery",  label: "SWD Flash",        icon: "🔧", section: "",         requires: "recovery" },
         { name: "debugTerminal", label: "Debug Terminal",    icon: ">",  section: "System",   requires: "none" },
         { name: "settings",      label: "Settings",         icon: "⚙", section: "",         requires: "none" },
-        { name: "power",        label: "Power",            icon: "⏻", section: "",         requires: "compatible" },
         { name: "about",         label: "About",            icon: "?",  section: "",         requires: "none" }
     ]
 

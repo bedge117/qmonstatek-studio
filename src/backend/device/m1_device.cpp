@@ -287,16 +287,39 @@ M1Device::M1Device(QObject *parent)
         emit fileOperationError("Timed out waiting for file data");
     });
 
-    // APP_LIST is a complete SD directory/manifest scan. Never leave its
-    // pending flag latched forever if the device resets or a reply is lost;
-    // otherwise every later Menu Layout load is silently ignored.
+    // APP_LIST reads the M1OS app-index snapshot. Never leave its pending flag
+    // latched forever if the device resets or a reply is lost; otherwise every
+    // later Catalog/Menu Layout load is silently ignored.
     m_appListTimeout.setSingleShot(true);
     connect(&m_appListTimeout, &QTimer::timeout, this, [this]() {
         if (!m_appListPending)
             return;
+        /* M1OS before the versioned catalog command may silently ignore it.
+         * Fall back once to the original list so Studio remains useful with
+         * every existing M1OS release. */
+        if (m_appListUsingExtended) {
+            qDebug() << "APP_LIST_EXT timed out; falling back to legacy APP_LIST";
+            m_appListUsingExtended = false;
+            m_appListBusyRetries = 0;
+            m_appListTimeout.start(8000);
+            sendCommand(rpc::CMD_APP_LIST, QByteArray());
+            return;
+        }
         m_appListPending = false;
         qWarning() << "APP_LIST timed out";
         emit appListError("Timed out waiting for the installed-app list");
+    });
+
+    // M1OS returns BUSY rather than letting a Catalog request collide with an
+    // in-progress app-index refresh. Keep the request pending and retry a few
+    // times so the user never has to press a second button for normal contention.
+    m_appListRetryTimer.setSingleShot(true);
+    connect(&m_appListRetryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_appListPending || !isConnected())
+            return;
+        m_appListTimeout.start(8000);
+        sendCommand(m_appListUsingExtended ? rpc::CMD_APP_LIST_EXT : rpc::CMD_APP_LIST,
+                    QByteArray());
     });
 
     // Start device scanning
@@ -449,9 +472,10 @@ void M1Device::setDeviceLogVerbose(bool on)
     m_deviceLogVerbose = on;
     QSettings().setValue(QStringLiteral("logging/deviceVerbose"), on);
 
-    // S_M1_LogDebugLevel_t: WARN = 2 (quiet default), INFO = 3 (verbose capture).
+    // Keep the USB control link free of diagnostic traffic unless the user has
+    // explicitly enabled a capture. INFO = 3; NONE = 0.
     if (isConnected()) {
-        QByteArray p(1, static_cast<char>(on ? 3 : 2));
+        QByteArray p(1, static_cast<char>(on ? 3 : 0));
         sendCommand(rpc::CMD_SET_LOG_LEVEL, p);
     }
     emit deviceLogVerboseChanged(on);
@@ -486,12 +510,11 @@ void M1Device::startSession()
     rpc::resetCrcDialect();
     m_dialectResolved = false;
     sendCommand(rpc::CMD_PING);
-    // The device boots at WARN; if the user wants verbose UART, re-assert it now
-    // so a reconnect/reboot doesn't silently revert the toggle.
-    if (m_deviceLogVerbose) {
-        QByteArray p(1, static_cast<char>(3));   // INFO
-        sendCommand(rpc::CMD_SET_LOG_LEVEL, p);
-    }
+    // Explicitly reassert the normal quiet level after every reconnect. This
+    // prevents buffered diagnostic frames from competing with file/flash ACKs
+    // after a Windows USB idle/resume. INFO is opt-in in Debug Terminal.
+    QByteArray logLevel(1, static_cast<char>(m_deviceLogVerbose ? 3 : 0));
+    sendCommand(rpc::CMD_SET_LOG_LEVEL, logLevel);
     QTimer::singleShot(100, this, &M1Device::requestDeviceInfo);
     m_pingTimer.start(3000);
 }
@@ -635,10 +658,27 @@ void M1Device::requestAppList()
         return;
     }
 
-    // No payload; response comes back as CMD_APP_LIST -> handleAppListResp().
+    // The versioned response starts with M1OS 1.1.37. Older firmware silently
+    // ignores an unknown deferred command, so probing first needlessly leaves
+    // Studio waiting for eight seconds before it can use the legacy command.
+    const bool supportsVersionedList =
+        (m_deviceInfo.fwMajor > 1) ||
+        (m_deviceInfo.fwMajor == 1 && m_deviceInfo.fwMinor > 1) ||
+        (m_deviceInfo.fwMajor == 1 && m_deviceInfo.fwMinor == 1 &&
+          m_deviceInfo.fwBuild >= 37);
     m_appListPending = true;
+    m_appListUsingExtended = supportsVersionedList;
+    m_appListBusyRetries = 0;
     m_appListTimeout.start(8000);
-    sendCommand(rpc::CMD_APP_LIST, QByteArray());
+    sendCommand(supportsVersionedList ? rpc::CMD_APP_LIST_EXT : rpc::CMD_APP_LIST,
+                QByteArray());
+}
+
+void M1Device::requestMenuList()
+{
+    // Fire-and-forget: firmware older than 1.1.46 ignores the unknown command,
+    // and the editor simply falls back to showing apps only.
+    sendCommand(rpc::CMD_MENU_LIST, QByteArray());
 }
 
 void M1Device::writeMenuConfig(const QString &content)
@@ -1323,7 +1363,13 @@ void M1Device::onFrameReceived(rpc::Frame frame)
         handleFileReadData(frame);
         break;
     case rpc::CMD_APP_LIST:
-        handleAppListResp(frame);
+        handleAppListResp(frame, false);
+        break;
+    case rpc::CMD_APP_LIST_EXT:
+        handleAppListResp(frame, true);
+        break;
+    case rpc::CMD_MENU_LIST:
+        handleMenuListResp(frame);
         break;
     case rpc::CMD_ACK:
         handleAck(frame);
@@ -1645,12 +1691,16 @@ void M1Device::handleFileReadData(const rpc::Frame &frame)
     }
 }
 
-void M1Device::handleAppListResp(const rpc::Frame &frame)
+void M1Device::handleAppListResp(const rpc::Frame &frame, bool includesVersion)
 {
     m_appListTimeout.stop();
+    m_appListRetryTimer.stop();
     m_appListPending = false;
+    m_appListUsingExtended = false;
+    m_appListBusyRetries = 0;
 
-    // Payload: [count:1] then per app [nl:1][name][fl:1][file][cl:1][category].
+    // Legacy payload: [count] then [nl][name][fl][file][cl][category]. The
+    // extended command appends [vl][version] to each entry.
     const QByteArray &p = frame.payload;
     QVariantList apps;
     if (p.isEmpty()) {
@@ -1673,18 +1723,65 @@ void M1Device::handleAppListResp(const rpc::Frame &frame)
     };
 
     for (int i = 0; i < count; i++) {
-        QString name, file, cat;
+        QString name, file, cat, version;
         if (!readStr(name) || !readStr(file) || !readStr(cat))
             break;   // truncated/malformed — stop cleanly with what we parsed
+        if (includesVersion && !readStr(version))
+            break;
         QVariantMap app;
         app["name"]     = name;
         app["file"]     = file;
         app["category"] = cat;
+        app["version"]  = version;
         apps.append(app);
     }
 
-    qDebug() << "APP_LIST: parsed" << apps.size() << "of" << count << "apps";
+    qDebug() << (includesVersion ? "APP_LIST_EXT:" : "APP_LIST:")
+             << "parsed" << apps.size() << "of" << count << "apps";
     emit appListReceived(apps);
+}
+
+// MENU_LIST response: u8 nCats, per cat { u8 keyLen, key, u8 nItems,
+// per item { u8 type(0=builtin,1=app), u8 tLen, title, u8 fLen, file } }.
+void M1Device::handleMenuListResp(const rpc::Frame &frame)
+{
+    const QByteArray &p = frame.payload;
+    QVariantList cats;
+    int i = 0;
+    auto have = [&](int n) { return i + n <= p.size(); };
+
+    if (!have(1)) { emit menuListReceived(cats); return; }
+    int nCats = static_cast<uint8_t>(p[i++]);
+    for (int c = 0; c < nCats && have(1); ++c) {
+        int keyLen = static_cast<uint8_t>(p[i++]);
+        if (!have(keyLen)) break;
+        QString key = QString::fromLatin1(p.constData() + i, keyLen); i += keyLen;
+        if (!have(1)) break;
+        int nItems = static_cast<uint8_t>(p[i++]);
+        QVariantList items;
+        for (int k = 0; k < nItems && have(1); ++k) {
+            int type = static_cast<uint8_t>(p[i++]);
+            if (!have(1)) break;
+            int tLen = static_cast<uint8_t>(p[i++]);
+            if (!have(tLen)) break;
+            QString title = QString::fromUtf8(p.constData() + i, tLen); i += tLen;
+            if (!have(1)) break;
+            int fLen = static_cast<uint8_t>(p[i++]);
+            if (!have(fLen)) break;
+            QString file = QString::fromLatin1(p.constData() + i, fLen); i += fLen;
+            QVariantMap it;
+            it["title"] = title;
+            it["type"]  = (type == 1) ? QStringLiteral("app") : QStringLiteral("builtin");
+            it["file"]  = file;
+            items.append(it);
+        }
+        QVariantMap cat;
+        cat["key"]   = key;
+        cat["items"] = items;
+        cats.append(cat);
+    }
+    qDebug() << "MENU_LIST: parsed" << cats.size() << "categories";
+    emit menuListReceived(cats);
 }
 
 void M1Device::handleAck(const rpc::Frame &frame)
@@ -1916,7 +2013,23 @@ void M1Device::handleNack(const rpc::Frame &frame)
 
     if (m_appListPending) {
         m_appListTimeout.stop();
+        if (errCode == rpc::ERR_BUSY && isConnected() && m_appListBusyRetries < 3) {
+            ++m_appListBusyRetries;
+            qInfo() << "APP_LIST busy; retrying" << m_appListBusyRetries << "of 3";
+            m_appListRetryTimer.start(350);
+            return;
+        }
+        if (m_appListUsingExtended && errCode == rpc::ERR_UNKNOWN_CMD) {
+            qDebug() << "APP_LIST_EXT unsupported; falling back to legacy APP_LIST";
+            m_appListUsingExtended = false;
+            m_appListBusyRetries = 0;
+            m_appListTimeout.start(8000);
+            sendCommand(rpc::CMD_APP_LIST, QByteArray());
+            return;
+        }
         m_appListPending = false;
+        m_appListUsingExtended = false;
+        m_appListBusyRetries = 0;
         emit appListError(errMsg);
         return;
     }
@@ -2050,6 +2163,9 @@ void M1Device::onTransportConnected(bool connected)
         m_screenStreaming = false;
         m_bankSwapPending = false;
         m_appListTimeout.stop();
+        m_appListRetryTimer.stop();
+        m_appListUsingExtended = false;
+        m_appListBusyRetries = 0;
         if (m_appListPending) {
             m_appListPending = false;
             emit appListError("Device disconnected while loading installed apps");

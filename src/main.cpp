@@ -25,6 +25,7 @@
 #include "ui_settings.h"
 #include "transport/mdns_discovery.h"
 #include "updater/github_checker.h"
+#include "updater/app_switcher.h"
 #include "updater/self_updater.h"
 #include "updater/dfu_flasher.h"
 #include "updater/swd_recovery.h"
@@ -99,11 +100,14 @@ int main(int argc, char *argv[])
     githubChecker.setRepoUrl("bedge117/M1OS");
     GithubChecker appUpdateChecker;
     appUpdateChecker.setRepoUrl("bedge117/qmonstatek-studio");
+    GithubChecker classicAppChecker;
+    classicAppChecker.setRepoUrl("bedge117/qMonstatek");
     GithubChecker esp32Checker;
     esp32Checker.setRepoUrl("bedge117/m1-esp32-brain");
     GithubChecker catalogChecker;                        // App Catalog (m1os-sdk app releases)
     catalogChecker.setRepoUrl("bedge117/m1os-sdk");
     SelfUpdater selfUpdater;
+    AppSwitcher appSwitcher;
     DfuFlasher dfuFlasher;
     SwdRecovery swdRecovery;
     MdnsDiscovery mdnsDiscovery;
@@ -119,6 +123,8 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("m1device", &device);
     engine.rootContext()->setContextProperty("githubChecker", &githubChecker);
     engine.rootContext()->setContextProperty("appUpdateChecker", &appUpdateChecker);
+    engine.rootContext()->setContextProperty("classicAppChecker", &classicAppChecker);
+    engine.rootContext()->setContextProperty("appSwitcher", &appSwitcher);
     engine.rootContext()->setContextProperty("esp32Checker", &esp32Checker);
     engine.rootContext()->setContextProperty("catalogChecker", &catalogChecker);
     engine.rootContext()->setContextProperty("selfUpdater", &selfUpdater);

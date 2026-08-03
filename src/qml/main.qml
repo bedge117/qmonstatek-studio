@@ -285,6 +285,7 @@ ApplicationWindow {
             fwUpdateText: root.fwUpdateBannerText
             // The banner is the entry point to the one-click updater.
             onOpenFirmwareUpdate: root.showFwChip("all")
+            onOpenClassicApp: root.openClassicHandoff()
             // Guided setup follow-up: M1 core installed via DFU, ESP still needs the
             // compatible (brain) firmware — show until it actually answers the protocol.
             setupPending: uiSettings.guidedEspPending && m1device.connected
@@ -492,7 +493,10 @@ ApplicationWindow {
                 onUpdateInFlight: function(active) { root.updateAllActive = active }
             }
 
-            AppCatalogView     { id: appCatalogView }      // 16
+            AppCatalogView {                                // 16
+                id: appCatalogView
+                active: contentStack.currentIndex === 16
+            }
             MenuCustomizeView  { id: menuCustomizeView }   // 17
         }
     }
@@ -507,18 +511,67 @@ ApplicationWindow {
         id: guidedEspDialog
     }
 
-    // ── Classic (fully-bundled C3) firmware detected ──
-    // qMonstatek Studio manages the M1OS modular firmware. When a device running
-    // the classic C3 fully-bundled firmware connects (c3Revision > 0), point the
-    // user to the qMonstatek app or an M1OS upgrade rather than managing it here.
+    // ── Classic (fully-bundled C3) firmware handoff ──
+    // qMonstatek Studio manages M1OS. A known classic C3 firmware (c3Revision >
+    // 0) gets an explicit handoff to the regular qMonstatek companion. A manual
+    // top-bar entry uses the very same dialog for dual-boot users.
     property bool classicFwPrompted: false
+    function openClassicHandoff() {
+        classicFwDialog.status = ""
+        classicFwDialog.open()
+    }
     Dialog {
         id: classicFwDialog
         anchors.centerIn: parent
         width: Math.min((parent ? parent.width : 480) - 80, 460)
         modal: true
-        title: "Classic C3 firmware detected"
-        standardButtons: Dialog.Ok
+        title: m1device.c3Revision > 0 ? "Classic C3 firmware detected" : "Open qMonstatek"
+        standardButtons: Dialog.NoButton
+
+        property string status: ""
+        property string installerUrl: ""
+        property string installerName: ""
+        property string fallbackUrl: ""
+        property int downloadPercent: 0
+        property bool downloading: false
+
+        function findInstallerAsset(assets) {
+            var rawInstaller = null
+            for (var i = 0; i < assets.length; ++i) {
+                var name = assets[i].name.toLowerCase()
+                if (Qt.platform.os === "windows") {
+                    if (name.indexOf("windows") >= 0 && name.endsWith(".zip"))
+                        return assets[i]
+                    if (name.indexOf("_setup") >= 0 && name.endsWith(".zip"))
+                        return assets[i]
+                    if (name.indexOf("_setup") >= 0 && name.endsWith(".exe"))
+                        rawInstaller = assets[i]
+                }
+            }
+            return rawInstaller
+        }
+
+        function findOrDownload() {
+            if (appSwitcher.qMonstatekInstalled()) {
+                appSwitcher.launchQMonstatekAndQuit(m1device.connected ? m1device.portName : "")
+                return
+            }
+            if (installerUrl.length > 0) {
+                downloading = true
+                downloadPercent = 0
+                status = "Downloading qMonstatek…"
+                classicAppChecker.downloadAsset(installerUrl,
+                                                selfUpdater.tempDir() + "/" + installerName)
+                return
+            }
+            if (fallbackUrl.length > 0) {
+                Qt.openUrlExternally(fallbackUrl)
+                return
+            }
+            status = "Finding the latest qMonstatek installer…"
+            classicAppChecker.checkForUpdates(0, 0, 0, 0, 0)
+        }
+
         ColumnLayout {
             width: parent.width
             spacing: 12
@@ -526,24 +579,87 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 font.pixelSize: 13
-                text: "This device is running the classic C3 fully-bundled firmware " +
-                      "(revision " + m1device.c3Revision + ").\n\n" +
-                      "qMonstatek Studio manages the M1OS modular firmware. For this " +
-                      "device, use the qMonstatek desktop app — or upgrade it to M1OS " +
-                      "from the Firmware Update page."
+                text: m1device.c3Revision > 0
+                      ? "This device is running classic C3 fully-bundled firmware " +
+                        "(revision " + m1device.c3Revision + ").\n\n" +
+                        "qMonstatek Studio manages M1OS. Open qMonstatek to manage " +
+                        "this device on " + m1device.portName + ", or install M1OS " +
+                        "from Firmware Updates."
+                      : "Open the regular qMonstatek app for a classic C3 device. " +
+                        "Studio will pass the currently selected M1 port to qMonstatek."
             }
             Label {
                 Layout.fillWidth: true
-                textFormat: Text.RichText
-                linkColor: "#8FCBFF"
+                visible: classicFwDialog.status.length > 0
+                text: classicFwDialog.status
+                color: classicFwDialog.status.indexOf("Could not") === 0
+                       || classicFwDialog.status.indexOf("Unable") === 0
+                       ? "#F44336" : Material.hintTextColor
                 font.pixelSize: 12
-                text: "<a href='q'>Get qMonstatek</a>     <a href='m'>About M1OS</a>"
-                onLinkActivated: function(link) {
-                    Qt.openUrlExternally(link === 'q'
-                        ? "https://github.com/bedge117/qMonstatek/releases"
-                        : "https://github.com/bedge117/M1OS")
-                }
+                wrapMode: Text.WordWrap
             }
+            ProgressBar {
+                visible: classicFwDialog.downloading
+                Layout.fillWidth: true
+                from: 0; to: 100
+                value: classicFwDialog.downloadPercent
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: "Stay in Studio"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                onClicked: classicFwDialog.close()
+            }
+            Button {
+                highlighted: true
+                enabled: !classicFwDialog.downloading && !classicAppChecker.checking
+                text: appSwitcher.qMonstatekInstalled() ? "Open qMonstatek"
+                     : (classicFwDialog.installerUrl.length > 0 ? "Download & Install qMonstatek"
+                        : (classicAppChecker.checking ? "Finding qMonstatek…" : "Get qMonstatek"))
+                onClicked: classicFwDialog.findOrDownload()
+            }
+        }
+    }
+
+    Connections {
+        target: classicAppChecker
+        function onReleaseFound(info) {
+            var installer = classicFwDialog.findInstallerAsset(info.assets)
+            classicFwDialog.fallbackUrl = info.htmlUrl
+            if (installer) {
+                classicFwDialog.installerUrl = installer.downloadUrl
+                classicFwDialog.installerName = installer.name
+                classicFwDialog.status = "qMonstatek " + info.versionFormatted + " is ready to install."
+            } else {
+                classicFwDialog.status = "An installer was not included in the latest release."
+            }
+        }
+        function onNoUpdateAvailable(message) {
+            classicFwDialog.status = "No qMonstatek release is currently available."
+        }
+        function onCheckError(message) {
+            classicFwDialog.status = "Unable to check for qMonstatek: " + message
+        }
+        function onDownloadProgress(percent) {
+            classicFwDialog.downloadPercent = percent
+        }
+        function onDownloadComplete(path) {
+            classicFwDialog.downloading = false
+            classicFwDialog.status = "Starting the qMonstatek installer…"
+            if (!selfUpdater.launchInstallerAndQuit(path))
+                classicFwDialog.status = "Could not start the qMonstatek installer."
+        }
+        function onDownloadError(message) {
+            classicFwDialog.downloading = false
+            classicFwDialog.status = "Unable to download qMonstatek: " + message
+        }
+    }
+
+    Connections {
+        target: appSwitcher
+        function onLaunchError(message) {
+            classicFwDialog.status = message
         }
     }
 
@@ -645,7 +761,7 @@ ApplicationWindow {
                 // M1OS; prompt once per connection to use qMonstatek or upgrade.
                 if (m1device.c3Revision > 0 && !root.classicFwPrompted) {
                     root.classicFwPrompted = true
-                    classicFwDialog.open()
+                    root.openClassicHandoff()
                 }
                 // Resume a one-click Update All that was mid-flash when the device
                 // rebooted — return to that tab so the user can re-run it.

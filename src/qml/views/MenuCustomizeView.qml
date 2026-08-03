@@ -3,19 +3,27 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Menu Layout — customize the M1's top-level menu order and where each installed
-// .m1app app lives. Reads the installed apps (APP_LIST) + the current
-// 0:/System/menu.cfg, reconciles them, and rewrites the whole menu.cfg on Save.
+// Menu Layout — customize the M1's top-level menu order AND the order of items
+// inside each folder, mixing built-in (hard-coded) items with installed .m1app
+// apps. Items and whole menus can also be HIDDEN. The live menu structure comes
+// from the M1 (CMD_MENU_LIST, M1OS 1.1.46+); older firmware falls back to app-only
+// placement via APP_LIST.
 //
 // menu.cfg format (whole file rewritten every save; firmware self-heals a missing
-// or corrupt file back to the default legacy order):
-//   MENU <key> sort=alpha|alpha-desc|custom
-//   APP <file.m1app>          # placement = which MENU block; order = line order if custom
+// or corrupt file back to the default order):
+//   MENU <key> sort=alpha|alpha-desc|custom [hidden]
+//   ITEM  <built-in title>   # visible built-in leaf (reorders in custom mode)
+//   APP   <file.m1app>       # visible app
+//   HITEM <built-in title>   # hidden built-in leaf (consumed, not shown on device)
+//   HAPP  <file.m1app>       # hidden app
+//
+// Hidden items don't appear in the live CMD_MENU_LIST (the firmware already dropped
+// them from the on-device menu), so the editor reconstructs them from menu.cfg and
+// shows them greyed with a "Show" toggle. Settings can never be hidden.
 Item {
     id: view
 
-    // Canonical top-level categories — keys/labels MUST match the firmware k_cats[]
-    // table in m1_menu.c. Order here is the default legacy order.
+    // Canonical top-level categories — keys/labels MUST match the firmware k_cats[].
     readonly property var catDefs: [
         { key: "wifi",      label: "WiFi",      icon: "📶" },
         { key: "bluetooth", label: "Bluetooth", icon: "🔵" },
@@ -30,15 +38,20 @@ Item {
         { key: "settings",  label: "Settings",  icon: "⚙️" }
     ]
 
-    // layout: ordered array of { key, sort, apps:[{name,file}] } — the editable model.
+    // layout: [{ key, sort, hidden, items:[{title, type:"builtin"|"app", file, hidden}] }]
     property var    layout: []
-    property var    installedApps: []     // [{name,file,category}] from APP_LIST
+    property var    menuData: []          // [{key, items}] from CMD_MENU_LIST (authoritative for VISIBLE items)
+    property var    installedApps: []     // [{name,file,category}] from APP_LIST (names hidden apps + fallback)
     property string status: ""
-    property bool   loadingApps: false
-    property bool   loadingCfg: false
-    property string savedCfgText: ""      // raw menu.cfg read back (may be empty)
+    property bool   menuReady: false      // MENU_LIST responded (or timed out)
+    property bool   cfgReady: false       // menu.cfg read (or confirmed missing)
+    property bool   appsReady: false      // APP_LIST responded (or errored)
+    property bool   appsListOk: false     // APP_LIST loaded cleanly (safe to filter stale apps)
+    property bool   usingLiveMenu: false  // true once built from MENU_LIST
+    property bool   loading: false
+    property string savedCfgText: ""
     property bool   dirty: false
-    property var    expandedMenus: ({})    // folders are collapsed until opened
+    property var    expandedMenus: ({})
 
     readonly property string cfgTemp: (typeof selfUpdater !== "undefined")
         ? selfUpdater.tempDir() + "/menu_cfg_dl.txt" : ""
@@ -55,7 +68,7 @@ Item {
     function tagToKey(cat) {
         var c = (cat || "").toLowerCase()
         for (var i = 0; i < catDefs.length; i++) if (catDefs[i].key === c) return c
-        return "apps"   // untagged / unknown -> Apps folder (matches firmware)
+        return "apps"
     }
     function cloneLayout() { return JSON.parse(JSON.stringify(view.layout)) }
     function commit(nl) { view.layout = nl; view.dirty = true }
@@ -66,129 +79,209 @@ Item {
         next[key] = !isExpanded(key)
         view.expandedMenus = next
     }
-
-    // Parse a menu.cfg into [{key, sort, files:[...]}] preserving order.
-    function parseCfg(text) {
-        var res = []
-        var cur = null
-        var lines = text.split(/\r?\n/)
-        for (var i = 0; i < lines.length; i++) {
-            var ln = lines[i].trim()
-            if (ln.length === 0 || ln.charAt(0) === "#") continue
-            if (ln.indexOf("MENU ") === 0) {
-                var rest = ln.substring(5).trim().split(/\s+/)
-                var key = rest[0]
-                var sort = "alpha"
-                for (var j = 1; j < rest.length; j++)
-                    if (rest[j].indexOf("sort=") === 0) sort = rest[j].substring(5)
-                if (sort !== "custom" && sort !== "alpha-desc") sort = "alpha"
-                cur = { key: key, sort: sort, files: [] }
-                res.push(cur)
-            } else if (ln.indexOf("APP ") === 0 && cur) {
-                cur.files.push(ln.substring(4).trim())
-            }
-        }
-        return res
+    function appCount(items) {
+        var n = 0
+        for (var i = 0; i < items.length; i++) if (items[i].type === "app") n++
+        return n
+    }
+    // A hidden app's file → display name (from APP_LIST); falls back to the bare
+    // filename so a hidden app is still identifiable if the list hasn't loaded.
+    function appNameForFile(file) {
+        for (var i = 0; i < view.installedApps.length; i++)
+            if (view.installedApps[i].file === file) return view.installedApps[i].name
+        return (file || "").replace(/\.m1app$/i, "")
+    }
+    // Is this .m1app actually present on the SD (per the fresh APP_LIST)?
+    function installedHas(file) {
+        for (var i = 0; i < view.installedApps.length; i++)
+            if (view.installedApps[i].file === file) return true
+        return false
+    }
+    // An app-type layout item that no longer exists on the SD is stale and must be
+    // dropped — a deleted app should never linger in the editor. Only enforced when
+    // the app list loaded cleanly, so an APP_LIST error can't wipe every app entry.
+    // Built-in items always pass (they can't be "uninstalled").
+    function itemStillExists(it) {
+        if (it.type !== "app") return true
+        if (!view.appsListOk) return true
+        return view.installedHas(it.file)
     }
 
-    // Build the editable layout by reconciling installed apps with a parsed cfg
-    // (parsed may be null -> pure default). Guarantees: every category present in
-    // catDefs order (missing ones appended), every installed app placed exactly
-    // once (its cfg placement if any, else its manifest-tag folder), no APP line
-    // for an uninstalled app.
-    function reconcile(parsed) {
-        // filename -> app object (installed only)
-        var byFile = {}
-        for (var i = 0; i < view.installedApps.length; i++) {
-            var a = view.installedApps[i]
-            byFile[a.file] = a
-        }
-        var placed = {}   // filename -> true once assigned
-
-        // Start every category empty, in cfg order first, then any remaining defaults.
-        var order = []
-        if (parsed) for (var p = 0; p < parsed.length; p++) {
-            var k = parsed[p].key
-            if (view.labelFor(k) !== k && order.indexOf(k) < 0) order.push(k) // known key only
-        }
-        for (var d = 0; d < catDefs.length; d++)
-            if (order.indexOf(catDefs[d].key) < 0) order.push(catDefs[d].key)
-
-        var sortByKey = {}
-        if (parsed) for (var q = 0; q < parsed.length; q++) sortByKey[parsed[q].key] = parsed[q].sort
-
-        var nl = []
-        for (var o = 0; o < order.length; o++) {
-            var key = order[o]
-            var apps = []
-            // honor cfg APP placement/order for installed apps
-            if (parsed) {
-                for (var pp = 0; pp < parsed.length; pp++) {
-                    if (parsed[pp].key !== key) continue
-                    for (var f = 0; f < parsed[pp].files.length; f++) {
-                        var fn = parsed[pp].files[f]
-                        if (byFile[fn] && !placed[fn]) {
-                            apps.push({ name: byFile[fn].name, file: fn })
-                            placed[fn] = true
-                        }
-                    }
+    // Parse a whole menu.cfg: per-category sort mode, hidden-menu flags, and the
+    // ordered item list (visible ITEM/APP + hidden HITEM/HAPP). The ordered list
+    // lets the editor rebuild a hidden category the live menu no longer reports.
+    function parseCfg(text) {
+        var modes = {}, hiddenCat = {}, itemsByCat = {}
+        var cur = null
+        var lines = (text || "").split(/\r?\n/)
+        for (var i = 0; i < lines.length; i++) {
+            var ln = lines[i].trim()
+            if (ln.indexOf("MENU ") === 0) {
+                var rest = ln.substring(5).trim().split(/\s+/)
+                cur = rest[0]
+                var sort = "alpha", hid = false
+                for (var j = 1; j < rest.length; j++) {
+                    if (rest[j].indexOf("sort=") === 0) sort = rest[j].substring(5)
+                    if (rest[j] === "hidden") hid = true
+                }
+                if (sort !== "custom" && sort !== "alpha-desc") sort = "alpha"
+                modes[cur] = sort
+                if (hid) hiddenCat[cur] = true
+                if (!itemsByCat[cur]) itemsByCat[cur] = []
+            } else if (cur) {
+                if (ln.indexOf("ITEM ") === 0) {
+                    var t1 = ln.substring(5).trim()
+                    if (t1) itemsByCat[cur].push({ type: "builtin", title: t1, file: "", hidden: false })
+                } else if (ln.indexOf("APP ") === 0) {
+                    var f1 = ln.substring(4).trim()
+                    if (f1) itemsByCat[cur].push({ type: "app", title: view.appNameForFile(f1), file: f1, hidden: false })
+                } else if (ln.indexOf("HITEM ") === 0) {
+                    var t2 = ln.substring(6).trim()
+                    if (t2) itemsByCat[cur].push({ type: "builtin", title: t2, file: "", hidden: true })
+                } else if (ln.indexOf("HAPP ") === 0) {
+                    var f2 = ln.substring(5).trim()
+                    if (f2) itemsByCat[cur].push({ type: "app", title: view.appNameForFile(f2), file: f2, hidden: true })
                 }
             }
-            var sort = sortByKey[key]
-            if (sort !== "custom" && sort !== "alpha-desc") sort = "alpha"
-            nl.push({ key: key, sort: sort, apps: apps })
         }
+        return { modes: modes, hiddenCat: hiddenCat, itemsByCat: itemsByCat }
+    }
 
-        // Any installed app not placed by cfg -> its manifest-tag folder (appended).
+    // ---- load ----
+    function load() {
+        if (!m1device.connected) { view.status = "Connect your M1 first."; return }
+        if (view.loading) return
+        view.loading = true
+        view.menuReady = false
+        view.cfgReady = false
+        view.appsReady = false
+        view.appsListOk = false
+        view.menuData = []
+        view.installedApps = []
+        view.savedCfgText = ""
+        view.status = "Reading live menu from the M1…"
+        // MENU_LIST walks the in-memory menu (no SD); safe alongside the cfg read.
+        // APP_LIST is always fetched so hidden apps can be shown by name.
+        m1device.requestMenuList()
+        m1device.requestAppList()
+        menuFallbackTimer.restart()
+        m1device.downloadFile("0:/System/menu.cfg", view.cfgTemp)
+    }
+
+    function tryBuild() {
+        if (!view.menuReady || !view.cfgReady || !view.appsReady) return
+        var parsed = view.parseCfg(view.savedCfgText)
+        var modes = parsed.modes
+
+        if (view.menuData && view.menuData.length > 0) {
+            // Authoritative for VISIBLE items; hidden items/menus come from menu.cfg.
+            var nl = []
+            for (var i = 0; i < view.menuData.length; i++) {
+                var md = view.menuData[i]
+                var items = []
+                for (var k = 0; k < md.items.length; k++) {
+                    var it = md.items[k]
+                    // Drop an app the live menu still reports but that's no longer on
+                    // the SD (e.g. just uninstalled; the device menu hasn't rebuilt yet).
+                    if (!view.itemStillExists(it)) continue
+                    items.push({ title: it.title, type: it.type, file: it.file, hidden: false })
+                }
+                // Append this category's hidden items (reconstructed from cfg).
+                view.appendHidden(items, parsed.itemsByCat[md.key])
+                var sort = modes[md.key]
+                if (sort !== "custom" && sort !== "alpha-desc") sort = "alpha"
+                nl.push({ key: md.key, sort: sort, hidden: !!parsed.hiddenCat[md.key], items: items })
+            }
+            // Categories the live menu didn't report are hidden (or unknown): the
+            // firmware dropped them from the on-device menu, so rebuild them wholly
+            // from cfg so the user can still see and un-hide them.
+            for (var d = 0; d < catDefs.length; d++) {
+                var key = catDefs[d].key
+                var have = false
+                for (var n = 0; n < nl.length; n++) if (nl[n].key === key) { have = true; break }
+                if (have) continue
+                nl.push({
+                    key: key,
+                    sort: (modes[key] === "custom" || modes[key] === "alpha-desc") ? modes[key] : "alpha",
+                    hidden: !!parsed.hiddenCat[key],
+                    items: view.reconstructItems(parsed.itemsByCat[key])
+                })
+            }
+            view.layout = nl
+            view.usingLiveMenu = true
+            view.status = "Live menu loaded — reorder, hide, or show built-in items and apps."
+        } else {
+            // Fallback (firmware without MENU_LIST): app-only placement.
+            view.buildAppsOnly(parsed)
+            view.usingLiveMenu = false
+            view.status = "Apps loaded. Update firmware (1.1.46+) to also reorder/hide built-in items."
+        }
+        view.dirty = false
+        view.loading = false
+    }
+
+    // Turn cfg item records into layout items (used to rebuild a hidden category).
+    function reconstructItems(cfgItems) {
+        var out = []
+        if (!cfgItems) return out
+        for (var i = 0; i < cfgItems.length; i++) {
+            var c = cfgItems[i]
+            if (!view.itemStillExists(c)) continue   // stale app line — skip
+            out.push({ title: c.title, type: c.type, file: c.file, hidden: !!c.hidden })
+        }
+        return out
+    }
+
+    // Append the hidden items from cfg for a category to its visible-item list,
+    // skipping any already present (matched by file for apps, title for built-ins).
+    function appendHidden(items, cfgItems) {
+        if (!cfgItems) return
+        for (var i = 0; i < cfgItems.length; i++) {
+            var c = cfgItems[i]
+            if (!c.hidden) continue
+            if (!view.itemStillExists(c)) continue   // hidden app that's been deleted — skip
+            var dup = false
+            for (var j = 0; j < items.length; j++) {
+                if (c.type === "app" ? (items[j].type === "app" && items[j].file === c.file)
+                                     : (items[j].type === "builtin" && items[j].title === c.title)) {
+                    dup = true; break
+                }
+            }
+            if (!dup) items.push({ title: c.title, type: c.type, file: c.file, hidden: true })
+        }
+    }
+
+    // Fallback model when the M1 can't report built-ins: each installed app becomes
+    // an item, placed in its manifest-tag folder, ordered A-Z. Hidden state still
+    // round-trips through cfg.
+    function buildAppsOnly(parsed) {
+        var modes = parsed.modes
+        var nl = []
+        for (var d = 0; d < catDefs.length; d++)
+            nl.push({ key: catDefs[d].key, sort: modes[catDefs[d].key] || "alpha",
+                      hidden: !!parsed.hiddenCat[catDefs[d].key], items: [] })
         for (var m = 0; m < view.installedApps.length; m++) {
             var app = view.installedApps[m]
-            if (placed[app.file]) continue
             var destKey = view.tagToKey(app.category)
             for (var n = 0; n < nl.length; n++) if (nl[n].key === destKey) {
-                nl[n].apps.push({ name: app.name, file: app.file })
-                placed[app.file] = true
+                nl[n].items.push({ title: app.name, type: "app", file: app.file, hidden: false })
                 break
             }
         }
-
-        // Alpha modes are runtime sorts, not just metadata. Mirror that sort in
-        // Studio so the saved layout and the preview cannot disagree.
         for (var s = 0; s < nl.length; s++) {
-            if (nl[s].sort === "alpha" || nl[s].sort === "alpha-desc")
-                sortAppsByName(nl[s].apps, nl[s].sort === "alpha-desc")
+            // Apply hidden flags from cfg, then sort.
+            var byCat = parsed.itemsByCat[nl[s].key]
+            if (byCat) for (var b = 0; b < byCat.length; b++) if (byCat[b].hidden) {
+                var found = false
+                for (var x = 0; x < nl[s].items.length; x++)
+                    if (nl[s].items[x].type === "app" && nl[s].items[x].file === byCat[b].file) {
+                        nl[s].items[x].hidden = true; found = true; break
+                    }
+                if (!found) nl[s].items.push({ title: byCat[b].title, type: "app", file: byCat[b].file, hidden: true })
+            }
+            view.sortItems(nl[s].items, nl[s].sort)
         }
-
         view.layout = nl
-        view.dirty = false
-        view.status = view.installedApps.length + " app(s) installed" +
-                      (parsed ? "  •  loaded saved layout" : "  •  default layout")
-    }
-
-    // ---- load: fetch installed apps + current menu.cfg, then reconcile ----
-    function load() {
-        if (!m1device.connected) { view.status = "Connect your M1 first."; return }
-        // Component.onCompleted and onVisibleChanged can both fire while this view
-        // is first being constructed. They describe the same load, not two user
-        // requests, so retain the in-flight operation instead of sending APP_LIST
-        // twice and discarding its eventual response.
-        if (view.loadingApps || view.loadingCfg) return
-        view.status = "Loading installed apps…"
-        view.loadingApps = true
-        view.loadingCfg = false
-        view.savedCfgText = ""
-        // APP_LIST scans every installed app on the SD card. Do not overlap it
-        // with FILE_READ: older firmware ran both in the USB receive context,
-        // which could wedge the M1 while opening this view.
-        m1device.requestAppList()
-    }
-    function maybeReconcile() {
-        if (view.loadingApps || view.loadingCfg) return
-        var parsed = null
-        if (view.savedCfgText && view.savedCfgText.length > 0)
-            parsed = view.parseCfg(view.savedCfgText)
-        if (parsed && parsed.length === 0)
-            parsed = null  // malformed config: use the firmware's safe default
-        view.reconcile(parsed)
     }
 
     // ---- mutations ----
@@ -202,53 +295,80 @@ Item {
     function setSort(i, mode) {
         var nl = cloneLayout()
         nl[i].sort = mode
+        if (mode !== "custom") view.sortItems(nl[i].items, mode)
         commit(nl)
     }
-    function sortAppsByName(apps, descending) {
-        // Match the firmware's strcmp() ordering for the ASCII app names used
-        // in manifests. Filename is a stable tie-breaker for duplicate names.
+    // Alpha mode mirrors the firmware: built-ins keep their order first, then apps A-Z/Z-A.
+    function sortItems(items, sort) {
+        if (sort !== "alpha" && sort !== "alpha-desc") return
+        var desc = sort === "alpha-desc"
+        var builtins = [], apps = []
+        for (var i = 0; i < items.length; i++)
+            (items[i].type === "app" ? apps : builtins).push(items[i])
         apps.sort(function(a, b) {
-            var cmp = a.name === b.name ? (a.file < b.file ? -1 : (a.file > b.file ? 1 : 0))
-                                        : (a.name < b.name ? -1 : 1)
-            return descending ? -cmp : cmp
+            var cmp = a.title === b.title ? (a.file < b.file ? -1 : (a.file > b.file ? 1 : 0))
+                                          : (a.title < b.title ? -1 : 1)
+            return desc ? -cmp : cmp
         })
+        var merged = builtins.concat(apps)
+        items.length = 0
+        for (var k = 0; k < merged.length; k++) items.push(merged[k])
     }
     function toggleAlphabetical(i) {
         var nl = cloneLayout()
-        var descending = nl[i].sort === "alpha"
-        nl[i].sort = descending ? "alpha-desc" : "alpha"
-        sortAppsByName(nl[i].apps, descending)
+        nl[i].sort = nl[i].sort === "alpha" ? "alpha-desc" : "alpha"
+        view.sortItems(nl[i].items, nl[i].sort)
         commit(nl)
     }
-    function moveApp(ci, ai, dir) {
-        var aj = ai + dir
-        if (aj < 0 || aj >= view.layout[ci].apps.length) return
+    function moveItem(ci, ii, dir) {
+        var jj = ii + dir
+        if (jj < 0 || jj >= view.layout[ci].items.length) return
         var nl = cloneLayout()
-        var t = nl[ci].apps[ai]; nl[ci].apps[ai] = nl[ci].apps[aj]; nl[ci].apps[aj] = t
+        var t = nl[ci].items[ii]; nl[ci].items[ii] = nl[ci].items[jj]; nl[ci].items[jj] = t
         nl[ci].sort = "custom"   // manual reorder implies custom order
         commit(nl)
     }
-    function moveAppToCat(ci, ai, destKey) {
+    // Only apps can move folders; a built-in belongs to its firmware folder.
+    function moveItemToCat(ci, ii, destKey) {
         if (view.layout[ci].key === destKey) return
+        if (view.layout[ci].items[ii].type !== "app") return
         var nl = cloneLayout()
-        var app = nl[ci].apps.splice(ai, 1)[0]
-        for (var n = 0; n < nl.length; n++) if (nl[n].key === destKey) { nl[n].apps.push(app); break }
+        var it = nl[ci].items.splice(ii, 1)[0]
+        for (var n = 0; n < nl.length; n++) if (nl[n].key === destKey) { nl[n].items.push(it); break }
+        commit(nl)
+    }
+    // Hide/show a whole top-level menu. Settings can never be hidden.
+    function toggleHideCat(i) {
+        if (view.layout[i].key === "settings") return
+        var nl = cloneLayout()
+        nl[i].hidden = !nl[i].hidden
+        commit(nl)
+    }
+    // Hide/show a single item within a folder.
+    function toggleHideItem(ci, ii) {
+        var nl = cloneLayout()
+        nl[ci].items[ii].hidden = !nl[ci].items[ii].hidden
         commit(nl)
     }
     function resetDefault() {
+        // Empty cfg = firmware default order; reload the live menu, then mark dirty.
         view.savedCfgText = ""
-        view.reconcile(null)
-        view.dirty = true    // reset is a change to be saved
+        view.cfgReady = true
+        view.tryBuild()
+        view.dirty = true
     }
 
-    // ---- save: generate whole menu.cfg and upload ----
+    // ---- save ----
     function generateCfg() {
         var out = "# M1OS menu layout — generated by qMonstatek Studio\n"
         for (var i = 0; i < view.layout.length; i++) {
             var c = view.layout[i]
-            out += "MENU " + c.key + " sort=" + c.sort + "\n"
-            for (var a = 0; a < c.apps.length; a++)
-                out += "APP " + c.apps[a].file + "\n"
+            out += "MENU " + c.key + " sort=" + c.sort + (c.hidden ? " hidden" : "") + "\n"
+            for (var k = 0; k < c.items.length; k++) {
+                var it = c.items[k]
+                if (it.hidden) out += (it.type === "app" ? "HAPP " + it.file : "HITEM " + it.title) + "\n"
+                else           out += (it.type === "app" ? "APP "  + it.file : "ITEM "  + it.title) + "\n"
+            }
         }
         return out
     }
@@ -258,47 +378,60 @@ Item {
         m1device.writeMenuConfig(generateCfg())
     }
 
+    Timer {
+        id: menuFallbackTimer
+        interval: 3000
+        repeat: false
+        // No MENU_LIST response in time → old firmware. The app list is already on
+        // its way (requested in load()); just mark the live menu as unavailable.
+        onTriggered: {
+            if (view.menuReady) return
+            view.menuReady = true
+            view.tryBuild()
+        }
+    }
+
     Connections {
         target: m1device
+        function onMenuListReceived(cats) {
+            if (!view.loading) return
+            menuFallbackTimer.stop()
+            view.menuData = cats
+            view.menuReady = true
+            view.tryBuild()
+        }
         function onAppListReceived(apps) {
-            if (!view.loadingApps) return
+            if (!view.loading) return
             view.installedApps = apps
-            view.loadingApps = false
-            // Read the saved layout only after the SD-heavy app scan completes.
-            view.loadingCfg = true
-            view.status = "Reading saved menu layout…"
-            m1device.downloadFile("0:/System/menu.cfg", view.cfgTemp)
+            view.appsReady = true
+            view.appsListOk = true   // clean list -> safe to drop stale app entries
+            view.tryBuild()
         }
         function onAppListError(message) {
-            if (!view.loadingApps) return
-            view.loadingApps = false
-            view.loadingCfg = false
-            view.status = "Unable to load installed apps: " + message
+            if (!view.loading) return
+            view.appsReady = true    // proceed without app names
+            view.appsListOk = false  // couldn't verify -> don't filter anything out
+            view.tryBuild()
         }
         function onFileDownloadComplete(localPath) {
-            if (!view.loadingCfg) return
-            if (localPath === view.cfgTemp) {
-                view.savedCfgText = selfUpdater.readLocalText(view.cfgTemp)
-                view.loadingCfg = false
-                view.maybeReconcile()
-            }
-        }
-        function onFileOperationError(message) {
-            // Only a missing config is a valid reason to use the default layout.
-            // Other read errors (for example an unavailable SD card) must remain
-            // visible instead of silently overwriting the user's configuration.
-            if (view.loadingCfg) {
-                view.loadingCfg = false
-                view.status = "Unable to read saved menu layout: " + message
-            } else {
-                view.status = "Error: " + message
-            }
+            if (localPath !== view.cfgTemp) return
+            view.savedCfgText = selfUpdater.readLocalText(view.cfgTemp)
+            view.cfgReady = true
+            view.tryBuild()
         }
         function onFileDownloadMissing(localPath) {
-            if (!view.loadingCfg || localPath !== view.cfgTemp) return
-            view.loadingCfg = false
+            if (localPath !== view.cfgTemp) return
             view.savedCfgText = ""
-            view.maybeReconcile()
+            view.cfgReady = true
+            view.tryBuild()
+        }
+        function onFileOperationError(message) {
+            if (!view.cfgReady) {
+                // A missing config is normal; other read errors leave sort=default.
+                view.savedCfgText = ""
+                view.cfgReady = true
+                view.tryBuild()
+            }
         }
         function onMenuConfigSaved() {
             view.dirty = false
@@ -306,11 +439,7 @@ Item {
         }
     }
 
-    // Reload whenever this view becomes visible with a live device.
     onVisibleChanged: if (visible && m1device.connected && view.layout.length === 0) load()
-    // StackLayout constructs every page at startup.  Do not start an SD scan
-    // from this hidden page: File Manager and Menu Layout must not compete for
-    // the M1's one serialized SD/RPC worker.
     Component.onCompleted: if (visible && m1device.connected) load()
 
     // ---- UI ----
@@ -322,11 +451,12 @@ Item {
         Label { text: "Menu Layout"; font.pixelSize: 24; font.bold: true }
 
         Label {
-            text: "Reorder the M1's top-level menus and choose which folder each installed app lives in. " +
-                  "Expand a folder to see its apps. " +
-                  "Use the Menu ↑↓ buttons to reorder top-level menus. Moving an app with App ↑↓ automatically " +
-                  "switches that menu to Custom order. Changes save to " +
-                  "the SD card and refresh when the M1 returns to Main Menu."
+            text: "Reorder the M1's top-level menus and the items inside each folder, and hide the ones " +
+                  "you don't use. Items marked ⚙ are built-in (hard-coded) features; 🧩 are installed apps. " +
+                  "Hidden items and menus stay off the device until you Show them again — Settings can't be hidden. " +
+                  "Moving an item switches its folder to Custom order. Apps can also move to another folder; " +
+                  "built-ins stay in theirs. A–Z/Z–A sorts a folder's apps (built-ins keep their order). " +
+                  "Changes save to the SD card and refresh when the M1 returns to Main Menu."
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
             font.pixelSize: 12
@@ -336,8 +466,8 @@ Item {
         RowLayout {
             spacing: 12
             Button {
-                text: (view.loadingApps || view.loadingCfg) ? "Loading…" : "Reload"
-                enabled: m1device.connected && !view.loadingApps && !view.loadingCfg
+                text: view.loading ? "Loading…" : "Reload"
+                enabled: m1device.connected && !view.loading
                 onClicked: view.load()
             }
             Button {
@@ -384,7 +514,8 @@ Item {
                         id: catPane
                         required property int index
                         required property var modelData
-                        readonly property bool isApps: true   // all cats can hold apps
+                        readonly property bool isSettings: catPane.modelData.key === "settings"
+                        readonly property bool catHidden: catPane.modelData.hidden === true
                         Layout.fillWidth: true
                         Material.elevation: 0
                         padding: 12
@@ -393,20 +524,20 @@ Item {
                             color: Material.theme === Material.Dark ? Qt.lighter(Material.backgroundColor, 1.3)
                                                                     : Qt.darker(Material.backgroundColor, 1.03)
                             border.width: 1
-                            border.color: Material.theme === Material.Dark ? Qt.rgba(1,1,1,0.08) : Qt.rgba(0,0,0,0.10)
+                            border.color: catPane.catHidden
+                                          ? Qt.rgba(Material.color(Material.Red).r, Material.color(Material.Red).g, Material.color(Material.Red).b, 0.35)
+                                          : (Material.theme === Material.Dark ? Qt.rgba(1,1,1,0.08) : Qt.rgba(0,0,0,0.10))
                         }
 
                         ColumnLayout {
                             anchors.fill: parent
                             spacing: 6
 
-                            // Category header row
+                            // Category header
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
 
-                                // Top-level menu ordering. These used to be tiny, unlabeled
-                                // stacked arrows that were easy to mistake for decoration.
                                 RowLayout {
                                     spacing: 2
                                     Label { text: "Menu:"; font.pixelSize: 11; color: Material.hintTextColor }
@@ -415,8 +546,7 @@ Item {
                                         implicitWidth: 30; implicitHeight: 28
                                         enabled: catPane.index > 0
                                         onClicked: view.moveCat(catPane.index, -1)
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 300
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
                                         ToolTip.text: "Move this top-level menu up"
                                     }
                                     Button {
@@ -424,26 +554,38 @@ Item {
                                         implicitWidth: 30; implicitHeight: 28
                                         enabled: catPane.index < view.layout.length - 1
                                         onClicked: view.moveCat(catPane.index, 1)
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 300
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
                                         ToolTip.text: "Move this top-level menu down"
                                     }
                                 }
 
-                                Label { text: view.iconFor(catPane.modelData.key); font.pixelSize: 18 }
+                                Label {
+                                    text: view.iconFor(catPane.modelData.key); font.pixelSize: 18
+                                    opacity: catPane.catHidden ? 0.5 : 1.0
+                                }
                                 Label {
                                     text: view.labelFor(catPane.modelData.key)
                                     font.bold: true; font.pixelSize: 15
+                                    opacity: catPane.catHidden ? 0.5 : 1.0
+                                }
+                                // "Hidden" badge on a hidden top-level menu.
+                                Rectangle {
+                                    visible: catPane.catHidden
+                                    radius: 4
+                                    color: Qt.rgba(Material.color(Material.Red).r, Material.color(Material.Red).g, Material.color(Material.Red).b, 0.18)
+                                    implicitWidth: hidLbl.implicitWidth + 12
+                                    implicitHeight: hidLbl.implicitHeight + 4
+                                    Label { id: hidLbl; anchors.centerIn: parent; text: "hidden"; font.pixelSize: 10; color: Material.color(Material.Red) }
                                 }
                                 Rectangle {
-                                    visible: catPane.modelData.apps.length > 0
+                                    visible: catPane.modelData.items.length > 0
                                     radius: 4
                                     color: Qt.rgba(Material.accent.r, Material.accent.g, Material.accent.b, 0.18)
                                     implicitWidth: cntLbl.implicitWidth + 12
                                     implicitHeight: cntLbl.implicitHeight + 4
                                     Label {
                                         id: cntLbl; anchors.centerIn: parent
-                                        text: catPane.modelData.apps.length + " app" + (catPane.modelData.apps.length === 1 ? "" : "s")
+                                        text: catPane.modelData.items.length + " item" + (catPane.modelData.items.length === 1 ? "" : "s")
                                         font.pixelSize: 10; color: Material.accent
                                     }
                                 }
@@ -451,28 +593,42 @@ Item {
                                     text: view.isExpanded(catPane.modelData.key) ? "Collapse" : "Expand"
                                     font.pixelSize: 11; padding: 5
                                     onClicked: view.toggleExpanded(catPane.modelData.key)
-                                    ToolTip.visible: hovered
-                                    ToolTip.delay: 300
-                                    ToolTip.text: view.isExpanded(catPane.modelData.key)
-                                                  ? "Hide this menu's apps" : "Show this menu's apps"
                                 }
 
                                 Item { Layout.fillWidth: true }
 
-                                // sort toggle (only meaningful when apps present)
+                                // Hide/Show the whole menu (never for Settings).
+                                Button {
+                                    visible: !catPane.isSettings
+                                    text: catPane.catHidden ? "Show" : "Hide"
+                                    font.pixelSize: 11; padding: 5
+                                    flat: !catPane.catHidden
+                                    highlighted: catPane.catHidden
+                                    Material.foreground: catPane.catHidden ? undefined : Material.color(Material.Red)
+                                    onClicked: view.toggleHideCat(catPane.index)
+                                    ToolTip.visible: hovered; ToolTip.delay: 300
+                                    ToolTip.text: catPane.catHidden ? "Show this menu on the device again"
+                                                                    : "Hide this whole menu from the device"
+                                }
+
                                 RowLayout {
-                                    visible: catPane.modelData.apps.length > 1
+                                    id: sortRow
+                                    // A–Z/Z–A sorts the folder's APPS; built-ins keep their own order.
+                                    // Only meaningful when there are ≥2 apps to sort, so hide it on
+                                    // all-built-in folders (e.g. IR) where it would look broken.
+                                    readonly property bool hasApps: view.appCount(catPane.modelData.items) > 1
+                                    visible: catPane.modelData.items.length > 1
                                     spacing: 4
                                     Label { text: "Order:"; font.pixelSize: 11; color: Material.hintTextColor }
                                     Button {
+                                        visible: sortRow.hasApps
                                         text: catPane.modelData.sort === "alpha-desc" ? "Z–A" : "A–Z"
                                         font.pixelSize: 11; padding: 5
                                         flat: catPane.modelData.sort === "custom"
                                         highlighted: catPane.modelData.sort !== "custom"
                                         onClicked: view.toggleAlphabetical(catPane.index)
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 300
-                                        ToolTip.text: "Sort A–Z; click again for Z–A"
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
+                                        ToolTip.text: "Sort this folder's apps A–Z (built-ins keep their order); click again for Z–A"
                                     }
                                     Button {
                                         text: "Custom"; font.pixelSize: 11; padding: 5
@@ -483,56 +639,73 @@ Item {
                                 }
                             }
 
-                            // Apps within this category
+                            // Items within this category (built-ins + apps)
                             Repeater {
-                                model: catPane.modelData.apps
+                                model: catPane.modelData.items
                                 delegate: RowLayout {
-                                    id: appRow
+                                    id: itemRow
                                     required property int index
                                     required property var modelData
+                                    readonly property bool isApp: itemRow.modelData.type === "app"
+                                    readonly property bool itemHidden: itemRow.modelData.hidden === true
                                     visible: view.isExpanded(catPane.modelData.key)
                                     Layout.fillWidth: true
                                     Layout.leftMargin: 34
                                     spacing: 6
 
-                                    Label { text: "•"; color: Material.hintTextColor }
+                                    // Hard-coded vs app indicator
+                                    Rectangle {
+                                        radius: 4
+                                        opacity: itemRow.itemHidden ? 0.5 : 1.0
+                                        color: itemRow.isApp ? Qt.rgba(Material.accent.r, Material.accent.g, Material.accent.b, 0.16)
+                                                             : Qt.rgba(Material.foreground.r, Material.foreground.g, Material.foreground.b, 0.10)
+                                        implicitWidth: kindLbl.implicitWidth + 10
+                                        implicitHeight: kindLbl.implicitHeight + 4
+                                        Label {
+                                            id: kindLbl; anchors.centerIn: parent
+                                            text: itemRow.isApp ? "🧩 app" : "⚙ built-in"
+                                            font.pixelSize: 9
+                                            color: itemRow.isApp ? Material.accent : Material.hintTextColor
+                                        }
+                                    }
                                     Label {
-                                        text: appRow.modelData.name
+                                        text: itemRow.modelData.title
                                         font.pixelSize: 13
+                                        font.strikeout: itemRow.itemHidden
+                                        opacity: itemRow.itemHidden ? 0.5 : 1.0
                                         Layout.fillWidth: true
                                         elide: Text.ElideRight
                                     }
-                                    // Reordering any app is an explicit Custom-order action.
-                                    // Keep the controls visible and named so it is clear how to
-                                    // turn a category's order from A-Z into a manual sequence.
-                                    Label {
-                                        visible: catPane.modelData.apps.length > 1
-                                        text: "App:"
-                                        font.pixelSize: 11
-                                        color: Material.hintTextColor
+                                    // "hidden" tag on a hidden item.
+                                    Rectangle {
+                                        visible: itemRow.itemHidden
+                                        radius: 4
+                                        color: Qt.rgba(Material.color(Material.Red).r, Material.color(Material.Red).g, Material.color(Material.Red).b, 0.18)
+                                        implicitWidth: itemHidLbl.implicitWidth + 10
+                                        implicitHeight: itemHidLbl.implicitHeight + 4
+                                        Label { id: itemHidLbl; anchors.centerIn: parent; text: "hidden"; font.pixelSize: 9; color: Material.color(Material.Red) }
                                     }
                                     Button {
-                                        visible: catPane.modelData.apps.length > 1
+                                        visible: catPane.modelData.items.length > 1 && !itemRow.itemHidden
                                         text: "↑"; font.pixelSize: 13; padding: 3
                                         implicitWidth: 28; implicitHeight: 26
-                                        enabled: appRow.index > 0
-                                        onClicked: view.moveApp(catPane.index, appRow.index, -1)
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 300
-                                        ToolTip.text: "Move app up and use Custom order"
+                                        enabled: itemRow.index > 0
+                                        onClicked: view.moveItem(catPane.index, itemRow.index, -1)
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
+                                        ToolTip.text: "Move up (switches folder to Custom order)"
                                     }
                                     Button {
-                                        visible: catPane.modelData.apps.length > 1
+                                        visible: catPane.modelData.items.length > 1 && !itemRow.itemHidden
                                         text: "↓"; font.pixelSize: 13; padding: 3
                                         implicitWidth: 28; implicitHeight: 26
-                                        enabled: appRow.index < catPane.modelData.apps.length - 1
-                                        onClicked: view.moveApp(catPane.index, appRow.index, 1)
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 300
-                                        ToolTip.text: "Move app down and use Custom order"
+                                        enabled: itemRow.index < catPane.modelData.items.length - 1
+                                        onClicked: view.moveItem(catPane.index, itemRow.index, 1)
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
+                                        ToolTip.text: "Move down (switches folder to Custom order)"
                                     }
-                                    // move to another folder
+                                    // Apps can move folders; built-ins cannot.
                                     Button {
+                                        visible: itemRow.isApp && !itemRow.itemHidden
                                         text: "Move ▾"; font.pixelSize: 10; padding: 5
                                         onClicked: moveMenu.open()
                                         Menu {
@@ -543,18 +716,30 @@ Item {
                                                     required property var modelData
                                                     text: modelData.icon + "  " + modelData.label
                                                     enabled: modelData.key !== catPane.modelData.key
-                                                    onTriggered: view.moveAppToCat(catPane.index, appRow.index, modelData.key)
+                                                    onTriggered: view.moveItemToCat(catPane.index, itemRow.index, modelData.key)
                                                 }
                                             }
                                         }
+                                    }
+                                    // Hide/Show this individual item.
+                                    Button {
+                                        text: itemRow.itemHidden ? "Show" : "Hide"
+                                        font.pixelSize: 10; padding: 5
+                                        flat: !itemRow.itemHidden
+                                        highlighted: itemRow.itemHidden
+                                        Material.foreground: itemRow.itemHidden ? undefined : Material.color(Material.Red)
+                                        onClicked: view.toggleHideItem(catPane.index, itemRow.index)
+                                        ToolTip.visible: hovered; ToolTip.delay: 300
+                                        ToolTip.text: itemRow.itemHidden ? "Show this item on the device again"
+                                                                         : "Hide this item from the device"
                                     }
                                 }
                             }
 
                             Label {
-                                visible: view.isExpanded(catPane.modelData.key) && catPane.modelData.apps.length === 0
+                                visible: view.isExpanded(catPane.modelData.key) && catPane.modelData.items.length === 0
                                 Layout.leftMargin: 34
-                                text: "No apps in this folder."
+                                text: "No items in this folder."
                                 font.pixelSize: 11; color: Material.hintTextColor
                             }
                         }

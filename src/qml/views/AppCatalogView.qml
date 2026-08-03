@@ -30,16 +30,166 @@ Item {
         ? ""
         : "https://github.com/" + catalogRepo + "/releases/download/" + catalogTag + "/"
 
-    property var apps: []            // full list: { name, file, size, category, tags, desc }
+    property var apps: []            // full list: { name, version, file, size, category, tags, desc }
     property var categories: []      // from the manifest
     property var shown: []           // filtered view
+    property bool active: false      // supplied by main.qml; hidden StackLayout pages do no device work
+    property var installedByFile: ({}) // actual SD apps, keyed by .m1app filename
+    property bool installedChecked: false
+    property string installedSyncText: "Installed apps will sync when this page opens"
+    property var installedSyncedAt: null   // Date of the last successful sync, or null
+    property int  syncTick: 0              // bumped by a timer so the "…ago" label re-evaluates
     property string filterCategory: "All"
     property string searchText: ""
+    property string installFilter: "all"   // "all" | "installed" | "notinstalled"
     property string status: ""
     property bool loading: false
+    property bool installedLoading: false
     property string installing: ""   // .m1app filename currently installing
+    property string uninstalling: ""  // .m1app filename currently being removed
 
     function fmtSize(b) { return b > 1024 ? (b / 1024).toFixed(1) + " KB" : b + " B" }
+
+    // Relative "synced N ago" label. Reads syncTick so the binding re-evaluates
+    // each time the timer bumps it — otherwise "just now" would never decay.
+    function fmtSyncAgo() {
+        var _ = view.syncTick   // establish binding dependency on the tick
+        if (!view.installedSyncedAt) return view.installedSyncText
+        var s = Math.floor((Date.now() - view.installedSyncedAt.getTime()) / 1000)
+        if (s < 10)  return "Installed apps synced just now"
+        if (s < 60)  return "Installed apps synced " + s + "s ago"
+        var m = Math.floor(s / 60)
+        if (m < 60)  return "Installed apps synced " + m + "m ago"
+        var h = Math.floor(m / 60)
+        if (h < 24)  return "Installed apps synced " + h + "h ago"
+        return "Installed apps synced " + Math.floor(h / 24) + "d ago"
+    }
+
+    function catalogVersion(app) { return (app.version || "").trim() }
+    function installedApp(app) { return view.installedByFile[app.file] || null }
+
+    // Numeric semver comparison. Extra labels (for example "-beta") do not
+    // cause a false update prompt; published catalog releases should use x.y.z.
+    function compareVersions(a, b) {
+        var aa = (a || "").replace(/^v/i, "").split(".")
+        var bb = (b || "").replace(/^v/i, "").split(".")
+        var maxParts = Math.max(aa.length, bb.length)
+        for (var i = 0; i < maxParts; ++i) {
+            var av = parseInt(aa[i] || "0")
+            var bv = parseInt(bb[i] || "0")
+            if (isNaN(av)) av = 0
+            if (isNaN(bv)) bv = 0
+            if (av !== bv) return av > bv ? 1 : -1
+        }
+        return 0
+    }
+
+    function installLabel(app) {
+        if (view.installing === app.file) return "Installing…"
+        if (!m1device.connected) return "Connect M1"
+        var installed = view.installedApp(app)
+        if (!installed) return "Install to SD"
+        var available = view.catalogVersion(app)
+        var current = (installed.version || "").trim()
+        if (available.length > 0 && current.length > 0 && view.compareVersions(available, current) > 0)
+            return "Update to v" + available
+        return "Reinstall"
+    }
+
+    function versionStatus(app) {
+        var available = view.catalogVersion(app)
+        var installed = view.installedApp(app)
+        if (!installed && !view.installedChecked)
+            return "Installed version not checked"
+        if (!installed)
+            return available.length > 0 ? "Available v" + available : "Available"
+        var current = (installed.version || "").trim()
+        if (current.length === 0)
+            return "Installed — version unknown"
+        if (available.length === 0)
+            return "Installed v" + current
+        var comparison = view.compareVersions(available, current)
+        if (comparison > 0) return "Update available: v" + current + " → v" + available
+        if (comparison < 0) return "Installed v" + current + " (newer than catalog)"
+        return "Installed v" + current
+    }
+
+    function versionColor(app) {
+        var installed = view.installedApp(app)
+        var available = view.catalogVersion(app)
+        var current = installed ? (installed.version || "").trim() : ""
+        if (installed && available.length > 0 && current.length > 0 &&
+                view.compareVersions(available, current) > 0)
+            return Material.accent
+        return Material.hintTextColor
+    }
+
+    function refreshInstalledApps() {
+        if (!m1device.connected) {
+            view.installedByFile = ({})
+            view.installedChecked = false
+            view.installedLoading = false
+            return
+        }
+        view.installedLoading = true
+        m1device.requestAppList()
+    }
+
+    function scheduleInstalledCheck() {
+        if (!view.active || !m1device.connected || view.installedLoading)
+            return
+        installedCheckTimer.restart()
+    }
+
+    onActiveChanged: {
+        if (active)
+            scheduleInstalledCheck()
+    }
+
+    Timer {
+        id: installedCheckTimer
+        interval: 450
+        repeat: false
+        onTriggered: {
+            if (view.active && m1device.connected && !view.installedLoading)
+                view.refreshInstalledApps()
+        }
+    }
+
+    // Ticks the relative-time "synced N ago" label so it decays instead of
+    // reading a frozen "just now". Only runs while a sync time is on record.
+    Timer {
+        id: syncAgoTimer
+        interval: 10000
+        repeat: true
+        running: view.installedSyncedAt !== null
+        onTriggered: view.syncTick++
+    }
+
+    // A completed upload is authoritative for the app Studio just sent. Update
+    // that one card locally immediately; the next automatic snapshot check
+    // confirms the complete device state without a second install click.
+    function markInstalledFromCatalog(fileName) {
+        var catalogApp = null
+        for (var i = 0; i < view.apps.length; ++i) {
+            if (view.apps[i].file === fileName) {
+                catalogApp = view.apps[i]
+                break
+            }
+        }
+        if (!catalogApp) return
+
+        var updated = ({})
+        for (var key in view.installedByFile)
+            updated[key] = view.installedByFile[key]
+        updated[fileName] = {
+            name: catalogApp.name,
+            file: catalogApp.file,
+            category: catalogApp.category || "",
+            version: view.catalogVersion(catalogApp)
+        }
+        view.installedByFile = updated
+    }
 
     function applyFilter() {
         var q = view.searchText.toLowerCase()
@@ -51,12 +201,19 @@ Item {
                 var hay = (a.name + " " + (a.desc || "") + " " + ((a.tags || []).join(" "))).toLowerCase()
                 if (hay.indexOf(q) < 0) continue
             }
+            if (view.installFilter !== "all") {
+                var isInstalled = !!view.installedApp(a)
+                if (view.installFilter === "installed" && !isInstalled) continue
+                if (view.installFilter === "notinstalled" && isInstalled) continue
+            }
             out.push(a)
         }
         view.shown = out
     }
     onFilterCategoryChanged: applyFilter()
     onSearchTextChanged: applyFilter()
+    onInstallFilterChanged: applyFilter()
+    onInstalledByFileChanged: applyFilter()   // install status feeds the filter
 
     function parseCatalog(text) {
         try {
@@ -120,6 +277,34 @@ Item {
         }
     }
 
+    // Remove an installed app: confirm, then delete 0:/apps/<file>.m1app off the SD.
+    function uninstall(app) {
+        if (!m1device.connected) { view.status = "Connect your M1 first."; return }
+        if (view.uninstalling !== "" || view.installing !== "") { view.status = "Another operation is in progress."; return }
+        confirmUninstall.app = app
+        confirmUninstall.open()
+    }
+
+    Dialog {
+        id: confirmUninstall
+        property var app: ({})
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: "Remove app"
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            text: "Remove \"" + (confirmUninstall.app.name || "") + "\" from the M1's SD card?\n" +
+                  "This deletes 0:/apps/" + (confirmUninstall.app.file || "") + ". It can be reinstalled anytime."
+            wrapMode: Text.WordWrap
+            width: 320
+        }
+        onAccepted: {
+            view.uninstalling = confirmUninstall.app.file
+            view.status = "Removing " + confirmUninstall.app.name + "…"
+            m1device.deleteFile("0:/apps/" + confirmUninstall.app.file)
+        }
+    }
+
     // download (catalogChecker) -> upload to SD (m1device) -> done
     Connections {
         target: catalogChecker
@@ -136,15 +321,70 @@ Item {
     }
     Connections {
         target: m1device
+        function onAppListReceived(apps) {
+            var byFile = ({})
+            for (var i = 0; i < apps.length; ++i) {
+                if (apps[i].file && apps[i].file.length > 0)
+                    byFile[apps[i].file] = apps[i]
+            }
+            view.installedByFile = byFile
+            view.installedChecked = true
+            view.installedLoading = false
+            view.installedSyncedAt = new Date()
+            view.syncTick++   // force the relative-time label to refresh now
+            if (view.apps.length > 0)
+                view.status = view.apps.length + " app(s) available · " + apps.length + " installed"
+        }
+        function onAppListError(message) {
+            view.installedLoading = false
+            view.installedChecked = false
+            view.installedSyncedAt = null
+            view.installedSyncText = "Installed-app sync failed"
+            if (view.apps.length > 0)
+                view.status = "Catalog loaded — installed-app check failed: " + message
+        }
         function onFileUploadComplete() {
             if (view.installing === "") return
             view.status = "✓ " + view.installing + " installed to 0:/apps/ — it'll appear in the device Apps menu."
+            view.markInstalledFromCatalog(view.installing)
             view.installing = ""
         }
+        function onFileDeleteComplete() {
+            if (view.uninstalling === "") return
+            var removed = view.uninstalling
+            // Drop it from the installed map (triggers the filter to re-run).
+            var updated = ({})
+            for (var key in view.installedByFile)
+                if (key !== removed) updated[key] = view.installedByFile[key]
+            view.installedByFile = updated
+            view.status = "✓ Removed " + removed + " from 0:/apps/."
+            view.uninstalling = ""
+        }
         function onFileOperationError(message) {
+            if (view.uninstalling !== "") {
+                view.status = "Remove failed: " + message
+                view.uninstalling = ""
+                return
+            }
             if (view.installing === "") return
             view.status = "Install failed: " + message
             view.installing = ""
+        }
+    }
+
+    Connections {
+        target: m1device
+        function onConnectionChanged(connected) {
+            if (!connected) {
+                installedCheckTimer.stop()
+                view.installedByFile = ({})
+                view.installedChecked = false
+                view.installedLoading = false
+                view.installedSyncedAt = null
+                view.installedSyncText = "Installed apps will sync when the M1 reconnects"
+            } else if (view.active) {
+                view.scheduleInstalledCheck()
+            }
         }
     }
 
@@ -170,9 +410,23 @@ Item {
         RowLayout {
             spacing: 12
             Button {
-                text: view.loading ? "Loading…" : "Refresh"
+                text: view.loading ? "Loading…" : "Refresh catalog"
                 enabled: !view.loading
                 onClicked: view.refresh()
+            }
+            Label {
+                text: view.installedLoading ? "Checking installed apps…"
+                      : (view.installedSyncedAt ? view.fmtSyncAgo() : view.installedSyncText)
+                color: Material.hintTextColor
+                font.pixelSize: 12
+                Layout.alignment: Qt.AlignVCenter
+            }
+            ToolButton {
+                text: "↻"
+                enabled: m1device.connected && !view.installedLoading
+                onClicked: view.refreshInstalledApps()
+                ToolTip.visible: hovered
+                ToolTip.text: "Refresh installed apps now"
             }
             TextField {
                 Layout.preferredWidth: 240
@@ -207,6 +461,25 @@ Item {
             }
         }
 
+        // Installed-state filter
+        RowLayout {
+            spacing: 6
+            Label { text: "Show:"; font.pixelSize: 12; color: Material.hintTextColor; Layout.alignment: Qt.AlignVCenter }
+            Repeater {
+                model: [ { key: "all", label: "All apps" },
+                         { key: "installed", label: "Installed" },
+                         { key: "notinstalled", label: "Not installed" } ]
+                delegate: Button {
+                    text: modelData.label
+                    flat: view.installFilter !== modelData.key
+                    highlighted: view.installFilter === modelData.key
+                    font.pixelSize: 12
+                    padding: 6
+                    onClicked: view.installFilter = modelData.key
+                }
+            }
+        }
+
         ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -233,13 +506,23 @@ Item {
                         RowLayout {
                             anchors.fill: parent
                             spacing: 12
-                            Label { text: "🧩"; font.pixelSize: 22; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2 }
+                            // Catalog authors may provide one compact Unicode glyph in
+                            // `icon`; keep the puzzle piece as a safe legacy fallback.
+                            Label { text: modelData.icon || "🧩"; font.pixelSize: 22; Layout.alignment: Qt.AlignTop; Layout.topMargin: 2 }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
                                 RowLayout {
                                     spacing: 8
                                     Label { text: modelData.name; font.bold: true; font.pixelSize: 14 }
+                                    Rectangle {
+                                        visible: view.catalogVersion(modelData).length > 0
+                                        radius: 4
+                                        color: Qt.rgba(Material.foreground.r, Material.foreground.g, Material.foreground.b, 0.10)
+                                        implicitWidth: versionLbl.implicitWidth + 12
+                                        implicitHeight: versionLbl.implicitHeight + 4
+                                        Label { id: versionLbl; anchors.centerIn: parent; text: "v" + view.catalogVersion(modelData); font.pixelSize: 10; color: Material.hintTextColor }
+                                    }
                                     Rectangle {
                                         visible: (modelData.category || "").length > 0
                                         radius: 4
@@ -250,15 +533,42 @@ Item {
                                     }
                                 }
                                 Label { text: modelData.desc || ""; font.pixelSize: 11; color: Material.hintTextColor; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                Label { text: view.versionStatus(modelData); font.pixelSize: 10; color: view.versionColor(modelData); Layout.fillWidth: true }
                                 Label { text: view.fmtSize(modelData.size) + "   " + ((modelData.tags || []).join(" · ")); font.pixelSize: 10; color: Material.hintTextColor }
                             }
-                            Button {
-                                text: view.installing === modelData.file ? "Installing…"
-                                                                         : (m1device.connected ? "Install to SD" : "Connect M1")
-                                enabled: m1device.connected && view.installing === ""
-                                highlighted: true
+                            // Fixed-width action column so the buttons line up in one
+                            // straight edge regardless of how long each app's name is.
+                            // All three width constraints are pinned (and the column is
+                            // NOT fillWidth) so the column can neither grow past 150 when
+                            // the name/desc is short nor shrink below it when it's long —
+                            // the buttons render identically on every row.
+                            ColumnLayout {
                                 Layout.alignment: Qt.AlignVCenter
-                                onClicked: view.install(modelData)
+                                Layout.preferredWidth: 150
+                                Layout.minimumWidth: 150
+                                Layout.maximumWidth: 150
+                                spacing: 6
+                                Button {
+                                    text: view.installLabel(modelData)
+                                    enabled: m1device.connected && view.installing === "" && view.uninstalling === ""
+                                    highlighted: true
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 150
+                                    Layout.maximumWidth: 150
+                                    onClicked: view.install(modelData)
+                                }
+                                Button {
+                                    text: view.uninstalling === modelData.file ? "Removing…" : "Uninstall"
+                                    visible: !!view.installedApp(modelData)
+                                    enabled: m1device.connected && view.installing === "" && view.uninstalling === ""
+                                    flat: true
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 150
+                                    Layout.maximumWidth: 150
+                                    font.pixelSize: 12
+                                    Material.foreground: Material.color(Material.Red)
+                                    onClicked: view.uninstall(modelData)
+                                }
                             }
                         }
                     }

@@ -39,6 +39,10 @@ ToolBar {
     property bool setupPending: false
     signal openSetup()
 
+    // Opens the classic companion handoff. This is always available: it is
+    // useful for a dual-boot device even before Studio has read firmware info.
+    signal openClassicApp()
+
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
@@ -276,16 +280,168 @@ ToolBar {
             Layout.leftMargin: 12
         }
 
-        // Connect/Disconnect button
-        ToolButton {
-            text: m1device.connected ? "Disconnect" : "Connect"
+        Button {
+            text: "Open qM"
+            flat: true
+            font.bold: true
+            leftPadding: 10
+            rightPadding: 10
+            topPadding: 5
+            bottomPadding: 5
+            contentItem: Label {
+                text: parent.text
+                font: parent.font
+                color: "#3FB86F"
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 4
+                color: "transparent"
+                border.width: 1
+                border.color: "#3FB86F"
+            }
+            onClicked: bar.openClassicApp()
+            ToolTip.visible: classicAppHover.hovered
+            ToolTip.text: "Open qMonstatek for a classic C3 firmware device"
+            HoverHandler { id: classicAppHover }
+        }
+
+        // Connected devices expose the common power actions in one accented
+        // control. When disconnected this remains the direct Connect button.
+        Button {
+            id: deviceControlsButton
+            text: m1device.connected ? "Device Controls  ▾" : "Connect"
+            highlighted: true
             onClicked: {
                 if (m1device.connected) {
-                    m1device.disconnect()
+                    deviceControlsMenu.open()
                 } else {
                     deviceSelector.open()
                 }
             }
         }
+    }
+
+    Menu {
+        id: deviceControlsMenu
+        x: Math.max(0, deviceControlsButton.x + deviceControlsButton.width - width)
+        y: bar.height
+        width: 196
+
+        MenuItem {
+            text: "Device Controls"
+            enabled: false
+            font.bold: true
+        }
+        MenuSeparator {}
+        MenuItem {
+            id: disconnectItem
+            text: "Disconnect"
+            leftPadding: 14
+            rightPadding: 14
+            contentItem: RowLayout {
+                spacing: 10
+                Label {
+                    text: "🔌"
+                    font.pixelSize: 16
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.preferredWidth: 20
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Label {
+                    text: disconnectItem.text
+                    font: disconnectItem.font
+                    color: disconnectItem.enabled ? Material.foreground : Material.hintTextColor
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+            onTriggered: m1device.disconnect()
+        }
+        MenuItem {
+            id: rebootItem
+            text: "Reboot"
+            leftPadding: 14
+            rightPadding: 14
+            contentItem: RowLayout {
+                spacing: 10
+                Label {
+                    text: "🔄"
+                    font.pixelSize: 16
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.preferredWidth: 20
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Label {
+                    text: rebootItem.text
+                    font: rebootItem.font
+                    color: rebootItem.enabled ? Material.foreground : Material.hintTextColor
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+            onTriggered: rebootConfirm.open()
+        }
+        MenuItem {
+            id: shutdownItem
+            text: "Shutdown"
+            leftPadding: 14
+            rightPadding: 14
+            contentItem: RowLayout {
+                spacing: 10
+                Label {
+                    text: "⏻"
+                    font.pixelSize: 16
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.preferredWidth: 20
+                    Layout.alignment: Qt.AlignVCenter
+                }
+                Label {
+                    text: shutdownItem.text
+                    font: shutdownItem.font
+                    color: shutdownItem.enabled ? Material.foreground : Material.hintTextColor
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+            onTriggered: shutdownConfirm.open()
+        }
+    }
+
+    Dialog {
+        id: rebootConfirm
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "Reboot M1"
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            width: 330
+            wrapMode: Text.WordWrap
+            text: "Restart the M1? Your connection will close briefly while it reboots."
+        }
+        onAccepted: m1device.reboot()
+    }
+
+    Dialog {
+        id: shutdownConfirm
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "Shutdown M1"
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            width: 330
+            wrapMode: Text.WordWrap
+            text: "Power off the M1 completely? You will need to press its physical power button to turn it on again."
+        }
+        onAccepted: m1device.shutdown()
     }
 }

@@ -77,6 +77,9 @@ constexpr uint8_t CMD_FW_UPDATE_FINISH = 0x44;
 constexpr uint8_t CMD_FW_BANK_SWAP     = 0x45;
 constexpr uint8_t CMD_FW_DFU_ENTER     = 0x46;
 constexpr uint8_t CMD_FW_BANK_ERASE    = 0x47;
+// Versioned installed-app list. Kept separate from CMD_APP_LIST so older
+// qMonstatek Studio builds can continue parsing their legacy response.
+constexpr uint8_t CMD_APP_LIST_EXT     = 0x4F;
 
 /* ──────────── ESP32 Commands (0x50–0x5F) ──────────── */
 constexpr uint8_t CMD_ESP_INFO         = 0x50;
@@ -92,6 +95,7 @@ constexpr uint8_t CMD_ESP_UART_SNOOP        = 0x62;
 constexpr uint8_t CMD_ESP_UART_SNOOP_RESP   = 0x63;
 constexpr uint8_t CMD_LOG_MESSAGE           = 0x64;  // M1→host: streamed debug log
 constexpr uint8_t CMD_SET_LOG_LEVEL         = 0x65;  // host→M1: payload[0]=level (0..5)
+constexpr uint8_t CMD_MENU_LIST             = 0x66;  // host→M1: dump menu structure (built-ins + apps per category, ordered)
 
 /* ──────────── Button IDs (match m1_system.h) ──────────── */
 constexpr uint8_t BUTTON_OK    = 0;

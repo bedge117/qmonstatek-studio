@@ -20,6 +20,7 @@ add_library(qmonstatek_backend STATIC
     ui_settings.cpp
 
     # Updater
+    updater/app_switcher.cpp
     updater/github_checker.cpp
     updater/self_updater.cpp
     updater/tool_paths.cpp
