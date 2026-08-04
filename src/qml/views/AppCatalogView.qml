@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 // App Catalog — the modular "app store". Lists .m1app apps published to the M1OS
 // SDK repo (with category + tags from catalog.json) and installs them straight to
@@ -212,6 +213,34 @@ Item {
     function applyFilter() {
         var q = view.searchText.toLowerCase()
         var out = []
+
+        // "Custom" = apps installed on the device that aren't in the catalog
+        // (sideloaded via Browse). Build synthetic cards from the device app list.
+        if (view.installFilter === "custom") {
+            var inCatalog = ({})
+            for (var c = 0; c < view.apps.length; c++)
+                inCatalog[view.apps[c].file] = true
+            for (var key in view.installedByFile) {
+                if (inCatalog[key]) continue
+                var dev = view.installedByFile[key]
+                var name = (dev && dev.name && dev.name.length > 0) ? dev.name : key
+                if (q.length > 0 && name.toLowerCase().indexOf(q) < 0) continue
+                out.push({
+                    file: key,
+                    name: name,
+                    version: (dev && dev.version) ? dev.version : "",
+                    icon: "🧩",
+                    category: "Custom",
+                    desc: "Sideloaded — installed from a local file, not in the catalog.",
+                    size: (dev && dev.size) ? dev.size : 0,
+                    tags: [],
+                    custom: true
+                })
+            }
+            view.shown = out
+            return
+        }
+
         for (var i = 0; i < view.apps.length; i++) {
             var a = view.apps[i]
             if (view.filterCategory !== "All" && a.category !== view.filterCategory) continue
@@ -296,6 +325,32 @@ Item {
         }
     }
 
+    // Sideload: install a .m1app straight from this PC (no catalog / GitHub), so a
+    // developer can test the install workflow before publishing. Uploads to
+    // 0:/apps/ exactly like a catalog install; it then shows under "Custom".
+    function urlToLocalPath(u) {
+        // file:///D:/x -> D:/x  (Windows) ; file:///home/x -> /home/x (POSIX)
+        var s = u.toString().replace(/^file:\/{2,3}/, "")
+        return decodeURIComponent(s)
+    }
+    function sideload(fileUrl) {
+        if (!m1device.connected) { view.status = "Connect your M1 first."; return }
+        if (view.installing !== "" || view.uninstalling !== "") { view.status = "Another operation is in progress."; return }
+        var path = view.urlToLocalPath(fileUrl)
+        var base = path.split(/[/\\]/).pop()
+        if (base.toLowerCase().indexOf(".m1app") < 0) { view.status = "Pick a .m1app file."; return }
+        view.installing = base
+        view.status = "Installing " + base + " to 0:/apps/…"
+        m1device.uploadFile(path, "0:/apps/" + base)
+    }
+
+    FileDialog {
+        id: sideloadDialog
+        title: "Select a .m1app to install"
+        nameFilters: ["M1 apps (*.m1app)", "All files (*)"]
+        onAccepted: view.sideload(selectedFile)
+    }
+
     // Remove an installed app: confirm, then delete 0:/apps/<file>.m1app off the SD.
     function uninstall(app) {
         if (!m1device.connected) { view.status = "Connect your M1 first."; return }
@@ -367,6 +422,9 @@ Item {
             view.status = "✓ " + view.installing + " installed to 0:/apps/ — it'll appear in the device Apps menu."
             view.markInstalledFromCatalog(view.installing)
             view.installing = ""
+            // Re-query the device so sideloaded apps (not in the catalog) show up
+            // under "Custom" with their real name/version.
+            view.refreshInstalledApps()
         }
         function onFileDeleteComplete() {
             if (view.uninstalling === "") return
@@ -489,13 +547,15 @@ Item {
 
         // Installed-state filter
         RowLayout {
+            Layout.fillWidth: true
             spacing: 6
             Label { text: "Show:"; font.pixelSize: 12; color: Material.hintTextColor; Layout.alignment: Qt.AlignVCenter }
             Repeater {
                 model: [ { key: "all", label: "All apps" },
                          { key: "installed", label: "Installed" },
                          { key: "notinstalled", label: "Not installed" },
-                         { key: "updates", label: "Updates" } ]
+                         { key: "updates", label: "Updates" },
+                         { key: "custom", label: "Custom" } ]
                 delegate: Button {
                     // The Updates chip shows a live count of apps with a newer
                     // catalog version, e.g. "Updates (2)".
@@ -508,6 +568,21 @@ Item {
                     padding: 6
                     onClicked: view.installFilter = modelData.key
                 }
+            }
+
+            // Push Browse to the far right of the row.
+            Item { Layout.fillWidth: true }
+
+            // Sideload a .m1app straight from this PC — lets a developer test the
+            // install workflow before the app is ever published to the catalog.
+            Button {
+                text: "Browse…"
+                enabled: m1device.connected && view.installing === "" && view.uninstalling === ""
+                font.pixelSize: 12
+                padding: 6
+                onClicked: sideloadDialog.open()
+                ToolTip.visible: hovered
+                ToolTip.text: "Install a .m1app from this PC (sideload)"
             }
         }
 
@@ -580,6 +655,9 @@ Item {
                                 Layout.maximumWidth: 150
                                 spacing: 6
                                 Button {
+                                    // Sideloaded (custom) apps have no catalog source to
+                                    // (re)install from — only the Uninstall action applies.
+                                    visible: !modelData.custom
                                     text: view.installLabel(modelData)
                                     enabled: m1device.connected && view.installing === "" && view.uninstalling === ""
                                     highlighted: true
