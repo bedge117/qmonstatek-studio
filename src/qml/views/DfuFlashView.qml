@@ -966,28 +966,6 @@ Item {
                         }
                     }
 
-                    RowLayout {
-                        spacing: 12
-                        Button {
-                            text: githubChecker.checking ? "Checking…" : "Check for latest release"
-                            enabled: !githubChecker.checking && !view.downloading
-                            onClicked: {
-                                view.releaseInfo = null
-                                ghStatusLabel.visible = false
-                                ghStatusLabel.color = Material.hintTextColor
-                                githubChecker.checkForUpdates(0, 0, 0, 0, 0)
-                            }
-                        }
-                        Label {
-                            text: "Fetch the newest firmware from " + githubChecker.repoUrl +
-                                  ". Choose a different repo in Settings."
-                            font.pixelSize: 13
-                            color: Material.hintTextColor
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                    }
-
                     Label {
                         id: ghStatusLabel
                         visible: false
@@ -1044,7 +1022,7 @@ Item {
                         Item { Layout.fillWidth: true }
                     }
 
-                    // Latest-release summary (after "Check for latest release")
+                    // Latest-release summary (auto-fetched from M1OS when the view opens)
                     RowLayout {
                         visible: view.releaseInfo !== null
                         spacing: 16
@@ -1346,7 +1324,14 @@ Item {
     // leaving this screen while still disconnected keeps DFU detection alive for the
     // welcome-screen "Setup M1" prompt.
     onIsActiveChanged: {
-        if (isActive)
+        if (isActive) {
             dfuFlasher.startScanning()
+            // Firmware source is fixed to M1OS — no manual "check" step, so
+            // auto-fetch the latest release the first time this view opens.
+            if (!view.releaseInfo && !githubChecker.checking) {
+                ghStatusLabel.visible = false
+                githubChecker.checkForUpdates(0, 0, 0, 0, 0)
+            }
+        }
     }
 }

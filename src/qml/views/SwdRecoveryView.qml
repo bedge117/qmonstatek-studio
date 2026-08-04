@@ -21,6 +21,15 @@ Item {
     // auto-flash) — the download-based replacement for the old bundled image.
     property bool recoveryDownloadPending: false
 
+    // The firmware source is fixed to M1OS, so there's no manual "check" step:
+    // auto-fetch the latest release the first time this view opens.
+    onIsActiveChanged: {
+        if (view.isActive && !view.releaseInfo && !githubChecker.checking) {
+            swdGhStatusLabel.visible = false
+            githubChecker.checkForUpdates(0, 0, 0, 0, 0)
+        }
+    }
+
     function basename(p) {
         var parts = p.split(/[/\\]/)
         return parts[parts.length - 1]
@@ -720,28 +729,6 @@ Item {
                         }
                     }
 
-                    RowLayout {
-                        spacing: 12
-                        Button {
-                            text: githubChecker.checking ? "Checking…" : "Check for latest release"
-                            enabled: !githubChecker.checking && !view.downloading && !swdRecovery.running
-                            onClicked: {
-                                view.releaseInfo = null
-                                swdGhStatusLabel.visible = false
-                                swdGhStatusLabel.color = Material.hintTextColor
-                                githubChecker.checkForUpdates(0, 0, 0, 0, 0)
-                            }
-                        }
-                        Label {
-                            text: "Fetch the newest firmware from " + githubChecker.repoUrl +
-                                  ". Choose a different repo in Settings."
-                            font.pixelSize: 13
-                            color: Material.hintTextColor
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
-                        }
-                    }
-
                     Label {
                         id: swdGhStatusLabel
                         visible: false
@@ -777,7 +764,7 @@ Item {
                         Layout.topMargin: 4
                     }
 
-                    // Latest-release summary (after "Check for latest release")
+                    // Latest-release summary (auto-fetched from M1OS when the view opens)
                     RowLayout {
                         visible: view.releaseInfo !== null
                         spacing: 16
