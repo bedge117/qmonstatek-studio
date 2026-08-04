@@ -69,7 +69,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     app.setApplicationName("qMonstatek Studio");
     app.setOrganizationName("Monstatek");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion("1.0.1");
 
     // Open log file in temp directory (avoids write permission issues in Program Files).
     // Distinct name from the classic app so the two don't clobber each other's log.
