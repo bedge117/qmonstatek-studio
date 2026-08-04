@@ -71,8 +71,9 @@ int main(int argc, char *argv[])
     app.setOrganizationName("Monstatek");
     app.setApplicationVersion("1.0.0");
 
-    // Open log file in temp directory (avoids write permission issues in Program Files)
-    QString logPath = QDir::tempPath() + "/qmonstatek.log";
+    // Open log file in temp directory (avoids write permission issues in Program Files).
+    // Distinct name from the classic app so the two don't clobber each other's log.
+    QString logPath = QDir::tempPath() + "/qmstudio.log";
     s_logFile = fopen(logPath.toLocal8Bit().constData(), "w");
 
     qInstallMessageHandler(msgHandler);

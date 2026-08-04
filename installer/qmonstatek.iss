@@ -122,8 +122,8 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallDelete]
 ; Clean up log file on uninstall
-Type: files; Name: "{app}\qmonstatek.log"
+Type: files; Name: "{app}\qmstudio.log"
 
-; Do not kill by image name here. qMonstatek and qMonstatek Studio deliberately
-; share this executable name while supporting concurrent use with two M1s. The
-; in-app self-updater exits its own process before launching this installer.
+; Do not kill by image name here. qMonstatek Studio (qmstudio.exe) and the classic
+; qMonstatek (qmonstatek.exe) install side by side and support concurrent use with
+; two M1s. The in-app self-updater exits its own process before launching this installer.
