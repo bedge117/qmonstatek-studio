@@ -1,136 +1,161 @@
-# qMonstatek
+# qMonstatek Studio
 
-Desktop companion app for the [Monstatek M1](https://monstatek.com) multi-tool device. Connects via USB to manage firmware, configure settings, and monitor device status.
+The desktop companion app for **[M1OS](https://github.com/bedge117/M1OS)** — the
+modular "flash once, add apps" firmware for the [Monstatek M1](https://monstatek.com)
+multi-tool. Studio installs and updates M1OS and the ESP32-C6 radio, installs
+apps from the **App Catalog** straight to the device's SD card (no reflashing),
+mirrors the screen, manages files, and recovers a bricked M1 over DFU or SWD.
+
+> **Studio vs. the classic app.** M1OS is a different product line from the
+> classic, fully-bundled C3 firmware. If your M1 runs classic C3 firmware, use
+> the regular **[qMonstatek](https://github.com/bedge117/qMonstatek)** app.
+> Studio manages **M1OS**. The two install side by side (Studio's executable is
+> `qmstudio.exe`) and can run at the same time against two different M1s. When
+> Studio detects a classic C3 device it offers to hand off to qMonstatek — or to
+> install M1OS onto it.
+
+---
 
 ## For Users
 
-### Quick Start
+### Install
 
-1. Download the latest release `.zip` from the [Releases](../../releases) page
-2. Extract the zip to any folder (e.g. `C:\qMonstatek\`)
-3. Run `qmonstatek.exe`
-4. Connect your M1 via USB-C — it will auto-detect on the COM port
+Download the latest installer from the [Releases](../../releases) page and run
+it:
 
-No installation required. On **Windows**, everything is included in the zip — the DFU Flash tool (`stm32prog/`, built on ST's CubeProgrammer API) and firmware updates work out of the box.
+- **`qMonstatekStudio_vX.Y.Z_setup.exe`** — the Windows installer. Everything is
+  bundled: the DFU flash tool (`stm32prog/`, built on ST's CubeProgrammer API),
+  Qt runtime, and databases. Installs as **qMonstatek Studio** and runs as
+  `qmstudio.exe`.
+- Studio **self-updates** — it checks its own release feed and offers to install
+  new versions from inside the app (Update All → qMonstatek app, or the About
+  page).
 
-On **macOS/Linux**, the app itself needs no install, but the **DFU Flash** feature relies on STM32CubeProgrammer, which is not bundled — install it separately (see the platform notes below). All other features work without it.
+Connect your M1 via USB-C and it auto-detects on its COM port.
 
-**Linux users (Arch based distorbutions) that experience issues with the AppImage, build from source with the directions below.**
+### Getting onto M1OS
+
+- **Already on M1OS or classic C3 firmware** → **Update All** flashes the latest
+  M1OS to the spare bank and the latest ESP32 firmware over USB, then reboots
+  into the new build. No cables, no DFU.
+- **On genuine stock (Monstatek) firmware** → the update link isn't available,
+  so Studio routes you to **DFU Flash**. Put the M1 in DFU mode, download the
+  latest M1OS, and flash it once — after that, Update All keeps it current.
 
 ### Features
 
-- **Device Info** — View firmware version, battery status, SD card, ESP32 status
-- **Firmware Update** — Flash M1 firmware over USB (requires compatible RPC firmware)
-- **DFU Flash** — Flash firmware via STM32 DFU mode (works with any firmware, including stock)
-- **Dual Boot** — View and swap between two firmware banks
-- **ESP32 Update** — Flash ESP32-C6 coprocessor firmware
-- **Screen Mirror** — Live view of the M1's display
-- **WiFi Management** — Connect to networks, manage saved credentials
-- **File Browser** — Browse and manage files on the M1's SD card
-- **Sub-GHz / NFC / RFID / IR** — View and manage captured signal files
+- **App Catalog** — browse and install `.m1app` apps (games, WiFi/BLE/NFC/RFID/
+  Sub-GHz/IR tools, and more) directly to `0:/apps/` on the SD card over the
+  file link. No reflashing, and updates are one click. Apps come from the
+  [M1OS SDK catalog](https://github.com/bedge117/m1os-sdk).
+- **Update All** — one-click flash of the latest M1OS host firmware **and** ESP32
+  brain, pulled from GitHub releases. Update both chips or just one.
+- **Device Info** — firmware version, battery, SD card, and ESP32 status.
+- **Firmware Update / ESP32 Update** — manual per-chip flashing.
+- **Dual Boot** — view and swap the two firmware banks.
+- **DFU Flash / SWD Recovery** — recover an unresponsive or bricked M1 (see
+  below).
+- **Factory Restore** — return a device to stock.
+- **Screen Mirror** — live view of the M1's display.
+- **File Manager** — browse and manage the SD card.
+- **Menu Customize** — reorder and toggle the M1OS on-device menu.
+- **Settings / Debug Terminal** — app configuration and a live RPC log.
 
-### DFU Flash (Recovery / Initial Setup)
+### Recovery — DFU Flash & SWD Recovery
 
-If your M1 is running stock Monstatek firmware or is in an unresponsive state, use DFU Flash:
+Both recovery screens **download the latest M1OS from GitHub** (no firmware is
+bundled in the app — the newest M1OS is the recovery image). Once the M1 is
+talking to Studio again, Update All installs the ESP32 firmware and any further
+updates.
 
-1. Power off the M1 (Settings → Power → Power Off → Right Button)
-2. Hold **Up + OK** buttons for 5 seconds to enter DFU mode (screen stays dark)
-3. Connect to PC via USB-C
-4. Open qMonstatek → DFU Flash page
-5. Select a firmware `.bin` file and click Flash
+**Enter DFU mode:**
 
-To exit DFU mode without flashing, hold **Right + Back** to reboot.
+1. Power the M1 off (Settings → Power → Power Off → Right).
+2. With the USB-C cable attached, press and hold **Up** first, then add **OK**,
+   for about 5 seconds (the screen stays dark). The M1 appears on your PC as an
+   "STM32 DFU device."
+3. Open Studio → **DFU Flash** → **Download latest M1OS firmware** → **Flash**.
 
-### Swap Bank
+To exit DFU without flashing, hold **Right + Back** to reboot.
 
-The M1 has two flash banks for dual-boot. You can swap between them:
+**SWD Recovery** is for a hard brick that won't enter DFU — it flashes over the
+SWD debug pins (requires a compatible probe / wiring; see the in-app guide).
 
-- **Via DFU mode**: Use the Swap Bank button on the DFU Flash page
-- **Via firmware**: Use the Dual Boot page (requires compatible firmware)
+> On **macOS/Linux** the app runs without install, but the DFU feature relies on
+> STM32CubeProgrammer, which is not bundled — install it separately (see the
+> Linux notes below). Everything else works without it.
+
+---
 
 ## For Developers
 
-### Firmware Compatibility
+### Build an app for the catalog
 
-qMonstatek communicates with the M1 using a binary RPC protocol over USB CDC. Stock Monstatek firmware does not include this protocol — features like firmware update, device info, and file management require firmware that implements it.
+You don't need to touch the firmware to write an app. M1OS exports a large API;
+you build a small `.m1app` against the SDK, test it on hardware, and open a pull
+request. The catalog + contributor guide live in the SDK repo:
 
-To make your firmware compatible with qMonstatek, integrate the RPC protocol from:
+**https://github.com/bedge117/m1os-sdk** — see `CONTRIBUTING.md` and the
+`.github/PULL_REQUEST_TEMPLATE.md` submission checklist.
 
-**https://github.com/bedge117/M1** (branch: `feature/enhanced-firmware`)
+### The M1OS ecosystem
 
-Key files to integrate:
-- `m1_csrc/m1_cli.c` / `m1_cli.h` — RPC command handler
-- `Core/Src/cli_app.c` / `Core/Inc/cli_app.h` — Command definitions and dispatch
-- `USB/Class/CDC/Src/usbd_cdc_if.c` — USB CDC receive → RPC frame codec
+| Repo | What it is |
+|------|-----------|
+| [M1OS](https://github.com/bedge117/M1OS) | The modular host firmware (STM32H573). |
+| [m1-esp32-brain](https://github.com/bedge117/m1-esp32-brain) | ESP32-C6 radio firmware (WiFi/BLE/802.15.4). |
+| [m1os-sdk](https://github.com/bedge117/m1os-sdk) | App SDK, the App Catalog, and contributor workflow. |
+| [qMonstatek](https://github.com/bedge117/qMonstatek) | The classic companion app for classic C3 firmware. |
 
-The RPC protocol uses a simple frame format over the CDC serial link. See the source files above for the command IDs and payload structures.
+Studio's update sources are fixed to this family — M1OS for the host, and
+`m1-esp32-brain` for the ESP — so users always land on the right firmware.
 
-### DFU Flash (No RPC Required)
+### Building Studio from source (Windows)
 
-The DFU Flash feature works with **any** firmware — it uses the STM32H573's built-in ROM bootloader and ST's CubeProgrammer API. No RPC integration needed.
+**Requirements:** Qt 6.4+ (MinGW 64-bit), CMake 3.21+, MinGW GCC (ships with Qt).
 
-### Building from Source (Windows)
-
-**Requirements:**
-- Qt 6.4+ (MinGW 64-bit)
-- CMake 3.16+
-- MinGW GCC (included with Qt)
-
-**Build:**
 ```bash
-cd qMonstatek
+cd qmonstatek-studio
 mkdir build && cd build
 cmake .. -G "MinGW Makefiles" -DCMAKE_PREFIX_PATH="C:/Qt/6.4.2/mingw_64"
 mingw32-make -j8
 ```
 
-The executable is at `build/src/qmonstatek.exe`.
+The executable is at `build/src/qmstudio.exe`.
 
-**DFU Flash helper** (optional — only needed for DFU Flash feature):
+To run or package it, the `deploy/` folder needs the Qt runtime plus the
+`stm32prog/` (DFU tool + CubeProgrammer API), `Data_Base/`, and `translations/`
+folders next to the exe. The installer (`installer/qmonstatek.iss`, built with
+Inno Setup) bundles all of it.
+
+### Building from source (Linux)
+
+**Requirements:** Qt 6 (Core, Gui, Quick, SerialPort, Network, Widgets), CMake
+3.21+, GCC/Make.
+
+On Arch / EndeavourOS:
+
 ```bash
-gcc -O2 -o tools/stm32_dfu_flash.exe tools/stm32_dfu_flash.c
+sudo pacman -S base-devel cmake qt6-base qt6-declarative qt6-serialport
+cd qmonstatek-studio && mkdir build && cd build
+cmake .. && make -j$(nproc)
 ```
 
-Place `stm32_dfu_flash.exe` in a `stm32prog/` folder next to the main executable, along with the CubeProgrammer API DLLs and `Data_Base/` directory. See the [STM32CubeProgrammer API documentation](https://www.st.com/en/development-tools/stm32cubeprog.html) for the required files.
+The executable is generated at `build/src/qmstudio`.
 
-### Building from Source (Linux)
+**Serial permissions:** add your user to the `uucp` or `dialout` group
+(`sudo usermod -aG uucp $USER`, then log out and back in).
 
-**Requirements:**
-- Qt 6 (Core, Gui, Quick, SerialPort, Network, Widgets)
-- CMake 3.21+
-- GCC / Make
+**DFU on Linux:** install STM32CubeProgrammer (e.g. `yay -S stm32cubeprog`) so
+`STM32_Programmer_CLI` is on PATH, and install the udev rule for the DFU device:
 
-On Arch Linux / EndeavourOS, install the dependencies:
-\`\`\`bash
-sudo pacman -S base-devel cmake qt6-base qt6-declarative qt6-serialport
-\`\`\`
+```bash
+echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE="0666"' | sudo tee /etc/udev/rules.d/99-stm32-dfu.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
 
-**Build:**
-\`\`\`bash
-cd qMonstatek
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
-\`\`\`
-
-The executable will be generated at `build/src/qmonstatek`.
-
-**Linux Device Permissions:**
-To allow the application to communicate with the M1 over USB without requiring `root` or `sudo`:
-1. Ensure your user is added to the `uucp` or `dialout` group (depending on your distro):
-   ```bash
-   sudo usermod -aG uucp $USER
-   ```
-   *(You must log out and log back in for this to take effect).*
-
-2. **DFU Flash Helper:** Install `STM32CubeProgrammer` (e.g., `yay -S stm32cubeprog` on Arch) and ensure the `STM32_Programmer_CLI` is in your system PATH or installed to `/opt/st/STM32CubeProgrammer/bin/`. 
-3. **udev Rules:** Ensure you have the proper udev rules installed (usually `/etc/udev/rules.d/99-stm32-dfu.rules`) for `0483:df11` to allow user-space DFU flashing (These are included with `STM32CubeProgrammer` in the Drivers/rules/ directory with instructions). Additionally, you can run the following:
-   ```bash
-   echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE="0666"' | sudo tee /etc/udev/rules.d/99-stm32-dfu.rules
-   sudo udevadm control --reload-rules && sudo udevadm trigger
-   ```
-
+---
 
 ## License
 
-This project is provided as-is for use with Monstatek M1 devices.
+Provided as-is for use with Monstatek M1 devices.
