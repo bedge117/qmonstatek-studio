@@ -130,7 +130,7 @@ bool SwdRecovery::validateSetup(QString &error) const
     if (m_ocdPath.isEmpty() || m_scriptsPath.isEmpty()) {
 #ifdef _WIN32
         error = "OpenOCD not found. Install STM32CubeIDE or place OpenOCD "
-                "in the openocd/ folder next to qmonstatek.exe.";
+                "in the openocd/ folder next to qmstudio.exe.";
 #elif defined(__APPLE__)
         error = "OpenOCD not found. Install STM32CubeIDE or run: brew install openocd";
 #else

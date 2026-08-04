@@ -17,8 +17,9 @@ QString validCandidate(const QString &path)
     if (!candidate.exists() || !candidate.isFile())
         return {};
 
-    // Both applications currently have the same executable file name. Never
-    // mistake Studio itself for qMonstatek when a portable copy is nearby.
+    // Studio now ships as qmstudio.exe and the classic app as qmonstatek.exe, so
+    // the names differ — but keep this guard anyway so a renamed/portable copy of
+    // Studio can never be mistaken for qMonstatek.
     const QFileInfo self(QCoreApplication::applicationFilePath());
     if (candidate.canonicalFilePath() == self.canonicalFilePath())
         return {};
@@ -49,7 +50,7 @@ QString AppSwitcher::locateQMonstatek() const
         candidates.append(overridePath);
 
     // A side-by-side portable layout is convenient for development and release
-    // zips: .../qMonstatek Studio/qmonstatek.exe -> ../qMonstatek/qmonstatek.exe.
+    // zips: .../qMonstatek Studio/qmstudio.exe -> ../qMonstatek/qmonstatek.exe.
     const QDir studioDir(QCoreApplication::applicationDirPath());
     addInstallCandidate(candidates, studioDir.absoluteFilePath("../qMonstatek"));
     // Local build/deploy layouts keep the products in sibling repositories.

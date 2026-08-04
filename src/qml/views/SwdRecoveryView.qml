@@ -293,7 +293,7 @@ Item {
                 }
                 Label {
                     text: "OpenOCD ships inside STM32CubeIDE. Advanced: drop a standalone OpenOCD build " +
-                          "(openocd.org) into an openocd/ folder next to qmonstatek.exe."
+                          "(openocd.org) into an openocd/ folder next to qmstudio.exe."
                     wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12; color: Material.hintTextColor
                 }
 
@@ -637,7 +637,7 @@ Item {
                               : isStLink
                                 ? "Install STM32CubeProgrammer from st.com, then reopen this screen."
                                 : Qt.platform.os === "windows"
-                                  ? "Install STM32CubeIDE, or place OpenOCD in an openocd/ folder next to qmonstatek.exe."
+                                  ? "Install STM32CubeIDE, or place OpenOCD in an openocd/ folder next to qmstudio.exe."
                                   : "Install STM32CubeIDE or OpenOCD (brew install openocd / apt install openocd)."
                         font.pixelSize: 13
                         color: Material.hintTextColor

@@ -95,6 +95,10 @@ elseif(APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME "qMonstatek")
 endif()
 
+# Emit a distinct executable name (qmstudio.exe) so qM Studio and the classic
+# qMonstatek app can be installed and run side by side without colliding.
+set_target_properties(qmonstatek PROPERTIES OUTPUT_NAME qmstudio)
+
 # Install rules
 install(TARGETS qmonstatek
     RUNTIME DESTINATION bin

@@ -98,7 +98,7 @@ void DfuFlasher::scanOnce()
     if (!isToolAvailable()) {
 #ifdef _WIN32
         setStatus("DFU flash tool not found. Check that stm32prog/ folder "
-                  "exists next to qmonstatek.exe, or install STM32CubeProgrammer.");
+                  "exists next to qmstudio.exe, or install STM32CubeProgrammer.");
 #elif defined(Q_OS_LINUX)
         setStatus("STM32_Programmer_CLI not found.\n"
                   "Install STM32CubeProgrammer from st.com and ensure the CLI "
@@ -214,7 +214,7 @@ void DfuFlasher::startFlash(const QString &binFilePath, const QString &target)
     if (!isToolAvailable()) {
 #ifdef _WIN32
         emit flashError("DFU flash tool not found. Check that stm32prog/ folder "
-                        "exists next to qmonstatek.exe, or install STM32CubeProgrammer.");
+                        "exists next to qmstudio.exe, or install STM32CubeProgrammer.");
 #else
         emit flashError("STM32CubeProgrammer not found. Install it from st.com.");
 #endif
