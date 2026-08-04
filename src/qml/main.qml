@@ -605,19 +605,42 @@ ApplicationWindow {
                 value: classicFwDialog.downloadPercent
             }
         }
-        footer: DialogButtonBox {
-            Button {
-                text: "Stay in Studio"
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                onClicked: classicFwDialog.close()
-            }
-            Button {
-                highlighted: true
-                enabled: !classicFwDialog.downloading && !classicAppChecker.checking
-                text: appSwitcher.qMonstatekInstalled() ? "Open qMonstatek"
-                     : (classicFwDialog.installerUrl.length > 0 ? "Download & Install qMonstatek"
-                        : (classicAppChecker.checking ? "Finding qMonstatek…" : "Get qMonstatek"))
-                onClicked: classicFwDialog.findOrDownload()
+        // Custom footer so "Install M1OS" sits on the bottom-left, apart from the
+        // stay/switch actions on the right.
+        footer: Item {
+            implicitHeight: classicFwFooter.implicitHeight + 16
+            RowLayout {
+                id: classicFwFooter
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                // Install M1OS straight onto this device via the Update All page.
+                Button {
+                    text: "Install M1OS"
+                    enabled: m1device.connected && !classicFwDialog.downloading
+                    onClicked: {
+                        classicFwDialog.close()
+                        root.showFwChip("all")
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    text: "Stay in Studio"
+                    onClicked: classicFwDialog.close()
+                }
+                Button {
+                    highlighted: true
+                    enabled: !classicFwDialog.downloading && !classicAppChecker.checking
+                    text: appSwitcher.qMonstatekInstalled() ? "Open qMonstatek"
+                         : (classicFwDialog.installerUrl.length > 0 ? "Download & Install qMonstatek"
+                            : (classicAppChecker.checking ? "Finding qMonstatek…" : "Get qMonstatek"))
+                    onClicked: classicFwDialog.findOrDownload()
+                }
             }
         }
     }
