@@ -17,6 +17,9 @@ Item {
     property var releaseInfo: null
     property int flashTargetIndex: 0  // 0=inactive, 1=bank1, 2=bank2
     property bool flashAfterDownload: false  // set by "Download and Flash"
+    // Recovery download: fetch the latest M1OS host firmware and select it (no
+    // auto-flash) — the download-based replacement for the old bundled image.
+    property bool recoveryDownloadPending: false
 
     // Guided Install: one-click "check → download → flash latest M1 core", and on
     // success flag that the ESP firmware still needs installing (persisted, so the
@@ -41,6 +44,24 @@ Item {
         } else {
             // Fetch the latest release first, then auto-continue in onReleaseFound.
             view.guidedAwaitRelease = true
+            githubChecker.checkForUpdates(0, 0, 0, 0, 0)
+        }
+    }
+
+    // Download the latest M1OS host firmware and select it to flash (no auto-flash),
+    // replacing the old bundled Restore Host image. This IS the recovery firmware —
+    // the newest M1OS is a superset of the old minimal Restore Host.
+    function downloadLatestRestore() {
+        if (view.releaseInfo) {
+            var asset = view.pickFirmwareAsset()
+            if (!asset) { releaseNotesDialog.open(); return }
+            view.flashAfterDownload = false
+            view.downloading = true
+            view.downloadedFilePath = ""
+            githubChecker.downloadAsset(asset.downloadUrl, asset.name)
+        } else {
+            // Release not fetched yet — fetch it, then continue in onReleaseFound.
+            view.recoveryDownloadPending = true
             githubChecker.checkForUpdates(0, 0, 0, 0, 0)
         }
     }
@@ -121,6 +142,12 @@ Item {
         enabled: view.isActive
         function onReleaseFound(info) {
             view.releaseInfo = info
+            // Recovery download waiting on the release → download it now (no flash).
+            if (view.recoveryDownloadPending) {
+                view.recoveryDownloadPending = false
+                view.downloadLatestRestore()
+                return
+            }
             // Guided install waiting on the release → continue straight to download+flash.
             if (view.guidedAwaitRelease) {
                 view.guidedAwaitRelease = false
@@ -918,26 +945,20 @@ Item {
                         }
                     }
 
-                    // Bundled Restore Host FW — un-bricks over DFU with no internet
+                    // Download the latest M1OS host firmware — the recovery image is
+                    // just the newest M1OS, fetched fresh instead of bundled in the app.
                     RowLayout {
                         spacing: 12
-                        visible: selfUpdater.bundledFirmwareName().length > 0
                         Button {
-                            text: "Use bundled Restore Host firmware"
-                            enabled: !dfuFlasher.flashing
+                            text: view.downloading ? "Downloading…" : "Download latest M1OS firmware"
+                            enabled: !dfuFlasher.flashing && !view.downloading
                             Material.foreground: "#3FB86F"
-                            onClicked: {
-                                var p = selfUpdater.bundledFirmwarePath()
-                                if (p.length > 0) {
-                                    view.selectedFilePath = p
-                                    view.selectedFileName = selfUpdater.bundledFirmwareName()
-                                }
-                            }
+                            onClicked: view.downloadLatestRestore()
                         }
                         Label {
-                            text: "Works with no internet. Flashes the Restore Host over DFU — it gets the " +
-                                  "M1 talking to qMonstatek again, then you can install a real firmware " +
-                                  "(M1 Update) or run a full Factory Restore."
+                            text: "Downloads the newest M1OS host firmware from GitHub and selects it to " +
+                                  "flash over DFU — this is the recovery image. It gets the M1 talking to " +
+                                  "qMonstatek again; then the ESP32 and a full update install from Update All."
                             font.pixelSize: 13
                             color: Material.hintTextColor
                             wrapMode: Text.WordWrap

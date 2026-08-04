@@ -17,6 +17,9 @@ Item {
     property var releaseInfo: null
     property bool flashAfterDownload: false   // set by "Download and Flash"
     property bool lastOpWasFlash: false        // so the done popup only follows a flash
+    // Recovery download: fetch the latest M1OS host firmware and select it (no
+    // auto-flash) — the download-based replacement for the old bundled image.
+    property bool recoveryDownloadPending: false
 
     function basename(p) {
         var parts = p.split(/[/\\]/)
@@ -39,6 +42,23 @@ Item {
                 return a[i]
         }
         return null
+    }
+
+    // Download the latest M1OS host firmware and select it to flash (no auto-flash),
+    // replacing the old bundled Restore Host image. The newest M1OS is a superset of
+    // the old minimal Restore Host, so it doubles as the recovery firmware.
+    function downloadLatestRestore() {
+        if (view.releaseInfo) {
+            var asset = view.pickFirmwareAsset()
+            if (!asset) { releaseNotesDialog.open(); return }
+            view.flashAfterDownload = false
+            view.downloading = true
+            view.downloadedFilePath = ""
+            githubChecker.downloadAsset(asset.downloadUrl, asset.name)
+        } else {
+            view.recoveryDownloadPending = true
+            githubChecker.checkForUpdates(0, 0, 0, 0, 0)
+        }
     }
 
     // Close every popup on this screen — called when we auto-navigate away
@@ -80,6 +100,11 @@ Item {
         enabled: view.isActive
         function onReleaseFound(info) {
             view.releaseInfo = info
+            // Recovery download waiting on the release → download it now (no flash).
+            if (view.recoveryDownloadPending) {
+                view.recoveryDownloadPending = false
+                view.downloadLatestRestore()
+            }
         }
         function onNoUpdateAvailable(message) {
             // The check runs with version 0, so a real release fires onReleaseFound.
@@ -674,26 +699,20 @@ Item {
                         }
                     }
 
-                    // Bundled Restore Host FW — un-bricks with no internet needed
+                    // Download the latest M1OS host firmware — the recovery image is
+                    // just the newest M1OS, fetched fresh instead of bundled in the app.
                     RowLayout {
                         spacing: 12
-                        visible: selfUpdater.bundledFirmwareName().length > 0
                         Button {
-                            text: "Use bundled Restore Host firmware"
-                            enabled: !swdRecovery.running
+                            text: view.downloading ? "Downloading…" : "Download latest M1OS firmware"
+                            enabled: !swdRecovery.running && !view.downloading
                             Material.foreground: "#3FB86F"
-                            onClicked: {
-                                var p = selfUpdater.bundledFirmwarePath()
-                                if (p.length > 0) {
-                                    view.selectedFilePath = p
-                                    view.selectedFileName = selfUpdater.bundledFirmwareName()
-                                }
-                            }
+                            onClicked: view.downloadLatestRestore()
                         }
                         Label {
-                            text: "Works with no internet. This is the Restore Host firmware — it " +
-                                  "un-bricks the M1 and gets it talking to qMonstatek again. From there " +
-                                  "you can install a real firmware (M1 Update) or run a full Factory Restore."
+                            text: "Downloads the newest M1OS host firmware from GitHub and selects it to " +
+                                  "flash over SWD — this is the recovery image. It un-bricks the M1 and gets " +
+                                  "it talking to qMonstatek again; then the ESP32 and a full update install from Update All."
                             font.pixelSize: 13
                             color: Material.hintTextColor
                             wrapMode: Text.WordWrap
