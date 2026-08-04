@@ -18,7 +18,7 @@ Item {
     // (localDir) instead of GitHub, so unreleased apps never touch the internet.
     // Populate localDir with: m1os-sdk/publish_local.sh
     // Flip localMode to false to restore the GitHub-published catalog for release.
-    readonly property bool   localMode: true
+    readonly property bool   localMode: false
     readonly property string localDir: "D:/M1Projects/m1os-local-catalog"
 
     // Manifest + downloads use raw.githubusercontent.com / github.com (release
