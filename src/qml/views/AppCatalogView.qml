@@ -96,6 +96,24 @@ Item {
         return "Reinstall"
     }
 
+    // True if the app is installed AND the catalog has a strictly-newer version.
+    function hasUpdate(app) {
+        var installed = view.installedApp(app)
+        if (!installed) return false
+        var available = view.catalogVersion(app)
+        var current = (installed.version || "").trim()
+        return available.length > 0 && current.length > 0 &&
+               view.compareVersions(available, current) > 0
+    }
+
+    // Count of installed apps with a pending update (for the "Updates" chip).
+    function updateCount() {
+        var n = 0
+        for (var i = 0; i < view.apps.length; ++i)
+            if (view.hasUpdate(view.apps[i])) n++
+        return n
+    }
+
     function versionStatus(app) {
         var available = view.catalogVersion(app)
         var installed = view.installedApp(app)
@@ -205,6 +223,7 @@ Item {
                 var isInstalled = !!view.installedApp(a)
                 if (view.installFilter === "installed" && !isInstalled) continue
                 if (view.installFilter === "notinstalled" && isInstalled) continue
+                if (view.installFilter === "updates" && !view.hasUpdate(a)) continue
             }
             out.push(a)
         }
@@ -412,7 +431,14 @@ Item {
             Button {
                 text: view.loading ? "Loading…" : "Refresh catalog"
                 enabled: !view.loading
-                onClicked: view.refresh()
+                // Refresh both the available catalog AND the installed-app
+                // snapshot, so "synced N ago" reflects this click (it used to
+                // only move when the separate installed-refresh button was used).
+                onClicked: {
+                    view.refresh()
+                    if (m1device.connected && !view.installedLoading)
+                        view.refreshInstalledApps()
+                }
             }
             Label {
                 text: view.installedLoading ? "Checking installed apps…"
@@ -468,9 +494,14 @@ Item {
             Repeater {
                 model: [ { key: "all", label: "All apps" },
                          { key: "installed", label: "Installed" },
-                         { key: "notinstalled", label: "Not installed" } ]
+                         { key: "notinstalled", label: "Not installed" },
+                         { key: "updates", label: "Updates" } ]
                 delegate: Button {
-                    text: modelData.label
+                    // The Updates chip shows a live count of apps with a newer
+                    // catalog version, e.g. "Updates (2)".
+                    text: modelData.key === "updates" && view.updateCount() > 0
+                          ? modelData.label + " (" + view.updateCount() + ")"
+                          : modelData.label
                     flat: view.installFilter !== modelData.key
                     highlighted: view.installFilter === modelData.key
                     font.pixelSize: 12
