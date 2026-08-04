@@ -10,7 +10,7 @@
 ;   Or CLI: iscc.exe qmonstatek.iss
 
 #define MyAppName "qMonstatek Studio"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "MonstaTek"
 #define MyAppExeName "qmstudio.exe"
 #define MyAppURL "https://github.com/bedge117/qmonstatek-studio"
