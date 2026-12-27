@@ -1,7 +1,10 @@
 build/
+build-macos/
 deploy/
 *.user
 *.log
 *.exe
 *.zip
+*.dmg
+src/resources/icons/qmonstatek.icns
 Archive-Do-Not-Reference/
