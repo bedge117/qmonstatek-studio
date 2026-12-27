@@ -7,6 +7,18 @@
 #include <QSerialPortInfo>
 #include <QDebug>
 
+// macOS exposes every serial device twice, as cu.* and tty.*. Use only cu.*:
+// opening tty.* can block waiting for carrier, and listing both shows one M1 as two.
+static bool isDuplicatePort(const QSerialPortInfo &info)
+{
+#ifdef Q_OS_MACOS
+    return info.portName().startsWith("tty.");
+#else
+    Q_UNUSED(info);
+    return false;
+#endif
+}
+
 DeviceDiscovery::DeviceDiscovery(QObject *parent)
     : QObject(parent)
 {
@@ -30,6 +42,8 @@ void DeviceDiscovery::scan()
 
     const auto ports = QSerialPortInfo::availablePorts();
     for (const auto &info : ports) {
+        if (isDuplicatePort(info))
+            continue;
         if (info.hasVendorIdentifier() && info.hasProductIdentifier()) {
             if (info.vendorIdentifier() == M1_VID &&
                 (info.productIdentifier() == M1_PID_CDC_MSC ||
@@ -71,6 +85,8 @@ QStringList DeviceDiscovery::allSerialPorts()
     QStringList result;
     const auto ports = QSerialPortInfo::availablePorts();
     for (const auto &info : ports) {
+        if (isDuplicatePort(info))
+            continue;
         QString desc = info.portName();
         if (!info.description().isEmpty()) {
             desc += " - " + info.description();

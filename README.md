@@ -128,6 +128,20 @@ To run or package it, the `deploy/` folder needs the Qt runtime plus the
 folders next to the exe. The installer (`installer/qmonstatek.iss`, built with
 Inno Setup) bundles all of it.
 
+### Building from source (macOS)
+
+**Requirements:** Qt 6 for macOS with the Qt Serial Port module, CMake 3.21+, Xcode
+command line tools. Tested with Qt 6.11.3.
+
+```bash
+QT_DIR=~/Qt/6.11.3/macos SKIP_STM32PROG=1 ./packaging/build_macos_dmg.sh
+```
+
+This creates a universal (Apple Silicon + Intel) `.dmg` for macOS 13 and later. Leave
+out `SKIP_STM32PROG=1` to bundle an installed STM32CubeProgrammer for DFU Flash.
+The build isn't notarized, so other Macs need **System Settings → Privacy & Security →
+Open Anyway** on first launch.
+
 ### Building from source (Linux)
 
 **Requirements:** Qt 6 (Core, Gui, Quick, SerialPort, Network, Widgets), CMake

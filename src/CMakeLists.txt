@@ -89,10 +89,10 @@ elseif(APPLE)
         target_sources(qmonstatek PRIVATE "${ICON_FILE}")
     endif()
     set_target_properties(qmonstatek PROPERTIES
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.monstatek.qmonstatek"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.monstatek.qmstudio"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_BUNDLE_NAME "qMonstatek")
+        MACOSX_BUNDLE_BUNDLE_NAME "qMonstatek Studio")
 endif()
 
 # Emit a distinct executable name (qmstudio.exe) so qM Studio and the classic
