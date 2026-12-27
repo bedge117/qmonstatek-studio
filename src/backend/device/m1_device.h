@@ -70,6 +70,7 @@ class M1Device : public QObject {
 
 public:
     explicit M1Device(QObject *parent = nullptr);
+    ~M1Device() override;
 
     /* Connection */
     Q_INVOKABLE bool connectToDevice(const QString &portName);

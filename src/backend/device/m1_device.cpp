@@ -326,6 +326,15 @@ M1Device::M1Device(QObject *parent)
     m_discovery.startScanning();
 }
 
+M1Device::~M1Device()
+{
+    // The transports close (and signal it) as they are destroyed, after members
+    // the slots use, such as m_deviceInfo, are already gone.
+    m_serialTransport.disconnect(this);
+    if (m_wifiTransport)
+        m_wifiTransport->disconnect(this);
+}
+
 /* ──────────── Connection ──────────── */
 
 bool M1Device::connectToDevice(const QString &portName)

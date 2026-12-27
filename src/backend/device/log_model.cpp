@@ -15,6 +15,13 @@ LogModel::LogModel(QObject *parent)
 {
 }
 
+LogModel::~LogModel()
+{
+    // Objects destroyed after this one still log (e.g. closing the serial port).
+    if (s_globalLogModel == this)
+        s_globalLogModel = nullptr;
+}
+
 int LogModel::rowCount(const QModelIndex &parent) const
 {
     Q_UNUSED(parent);
